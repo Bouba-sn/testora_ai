@@ -4,28 +4,88 @@
   "description": "TESTORA - Agent IA d'assurance qualité logicielle (VS Code / VSCodium)",
   "version": "0.1.0",
   "publisher": "testora",
-  "engines": { "vscode": "^1.85.0" },
-  "categories": ["Testing", "Linters", "Other"],
-  "activationEvents": ["onCommand:testora.openPanel", "onCommand:testora.autonomous", "onCommand:testora.analyzeFile", "onCommand:testora.analyzeProject", "onCommand:testora.generateTests", "onCommand:testora.runTests", "onCommand:testora.diagnose", "onCommand:testora.showMemory", "onCommand:testora.report", "onCommand:testora.sync"],
+  "repository": "https://github.com/Bouba-sn/testora_ai",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "files": [
+    "dist/extension.js",
+    "README.md"
+  ],
+  "categories": [
+    "Testing",
+    "Linters",
+    "Other"
+  ],
+  "activationEvents": [
+    "onCommand:testora.openPanel",
+    "onCommand:testora.autonomous",
+    "onCommand:testora.analyzeFile",
+    "onCommand:testora.analyzeProject",
+    "onCommand:testora.generateTests",
+    "onCommand:testora.runTests",
+    "onCommand:testora.diagnose",
+    "onCommand:testora.showMemory",
+    "onCommand:testora.report",
+    "onCommand:testora.sync"
+  ],
   "main": "./dist/extension.js",
   "contributes": {
     "commands": [
-      { "command": "testora.openPanel", "title": "TESTORA: Ouvrir l'assistant" },
-      { "command": "testora.autonomous", "title": "TESTORA: Cycle autonome complet" },
-      { "command": "testora.analyzeFile", "title": "TESTORA: Analyser le fichier" },
-      { "command": "testora.analyzeProject", "title": "TESTORA: Analyser le projet" },
-      { "command": "testora.generateTests", "title": "TESTORA: Générer des tests" },
-      { "command": "testora.runTests", "title": "TESTORA: Exécuter les tests" },
-      { "command": "testora.diagnose", "title": "TESTORA: Diagnostiquer les erreurs" },
-      { "command": "testora.showMemory", "title": "TESTORA: Consulter la mémoire" },
-      { "command": "testora.report", "title": "TESTORA: Générer un rapport" },
-      { "command": "testora.sync", "title": "TESTORA: Synchroniser le projet" }
+      {
+        "command": "testora.openPanel",
+        "title": "TESTORA: Ouvrir l'assistant"
+      },
+      {
+        "command": "testora.autonomous",
+        "title": "TESTORA: Cycle autonome complet"
+      },
+      {
+        "command": "testora.analyzeFile",
+        "title": "TESTORA: Analyser le fichier"
+      },
+      {
+        "command": "testora.analyzeProject",
+        "title": "TESTORA: Analyser le projet"
+      },
+      {
+        "command": "testora.generateTests",
+        "title": "TESTORA: Générer des tests"
+      },
+      {
+        "command": "testora.runTests",
+        "title": "TESTORA: Exécuter les tests"
+      },
+      {
+        "command": "testora.diagnose",
+        "title": "TESTORA: Diagnostiquer les erreurs"
+      },
+      {
+        "command": "testora.showMemory",
+        "title": "TESTORA: Consulter la mémoire"
+      },
+      {
+        "command": "testora.report",
+        "title": "TESTORA: Générer un rapport"
+      },
+      {
+        "command": "testora.sync",
+        "title": "TESTORA: Synchroniser le projet"
+      }
     ],
     "configuration": {
       "title": "TESTORA",
       "properties": {
-        "testora.apiUrl": { "type": "string", "default": "http://127.0.0.1:8000", "description": "URL du backend TESTORA" },
-        "testora.projectId": { "type": "number", "default": 0, "description": "ID du projet TESTORA lié à ce workspace" }
+        "testora.apiUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8000",
+          "description": "URL du backend TESTORA"
+        },
+        "testora.projectId": {
+          "type": "number",
+          "default": 0,
+          "description": "ID du projet TESTORA lié à ce workspace"
+        }
       }
     }
   },
@@ -35,8 +95,9 @@
     "package": "vsce package"
   },
   "devDependencies": {
-    "@types/vscode": "^1.85.0",
     "@types/node": "^20.11.30",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^4.1.1",
     "typescript": "^5.6.3"
   }
 }

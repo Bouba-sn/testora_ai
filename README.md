@@ -44,8 +44,11 @@ Web: http://localhost:3000
 cd ide-extension
 npm install
 npm run compile
+npm run package
 ```
-Puis ouvrir `ide-extension/` dans VS Code/VSCodium et lancer "Run Extension" (F5). Configurer `testora.apiUrl` si besoin.
+Le fichier `testora-ide-0.1.0.vsix` peut être installé avec `code --install-extension testora-ide-0.1.0.vsix`, ou depuis la palette de commandes avec « Extensions: Install from VSIX... ». Pour le développement, ouvrir `ide-extension/` dans VS Code/VSCodium et lancer « Run Extension » (F5).
+
+Le backend doit être démarré. Dans les paramètres VS Code, définir `testora.apiUrl` sur `http://127.0.0.1:8000` et `testora.projectId` sur l'identifiant du projet TESTORA. La clé Gemini reste dans `backend/.env` et ne doit pas être ajoutée aux paramètres VS Code ni commitée.
 
 ### 4) Local Bridge (optionnel pour exécution locale depuis IDE)
 ```bash

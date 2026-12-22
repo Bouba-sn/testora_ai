@@ -44,8 +44,6 @@ export default function TestsPage() {
     finally { setBusy(false); }
   };
 
-  const lastRun = runs[0] || null;
-
   return (
     <div>
       <PageHeader
@@ -117,11 +115,6 @@ export default function TestsPage() {
                 </div>
                 <Link href="/reports" className="small" style={{ color: "var(--blue-bright)" }}>Voir le rapport complet →</Link>
               </div>
-            </Card>
-          )}
-          {lastRun && (
-            <Card title="Dernier résultat" right={<Badge tone={statusTone(lastRun.status)}>{lastRun.status}</Badge>}>
-              <pre>{JSON.stringify(lastRun.summary, null, 2)}</pre>
             </Card>
           )}
           <div id="executions" style={{ scrollMarginTop: 88 }}>

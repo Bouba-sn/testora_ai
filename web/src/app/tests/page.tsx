@@ -73,8 +73,15 @@ export default function TestsPage() {
           {tests.length === 0 ? (
             <Empty icon="flask" title="Aucun scénario" text="Lancez le cycle autonome : l'agent génère les scénarios depuis le cahier des charges." />
           ) : (
-            <div className="table-wrap" style={{ maxHeight: 520, overflowY: "auto" }}>
-              <table>
+            <div className="table-wrap scenario-table-wrap" style={{ maxHeight: 520, overflowY: "auto" }}>
+              <table className="scenario-table">
+                <colgroup>
+                  <col style={{ width: "12%" }} />
+                  <col style={{ width: "40%" }} />
+                  <col style={{ width: "15%" }} />
+                  <col style={{ width: "15%" }} />
+                  <col style={{ width: "18%" }} />
+                </colgroup>
                 <thead><tr><th>ID</th><th>Scénario</th><th>Type</th><th>Exigence</th><th>Statut</th></tr></thead>
                 <tbody>
                   {tests.map((t) => (

@@ -1,0 +1,189 @@
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ["TESTORA_DB_URL"] = "sqlite:///:memory:"
+
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.main import app  # noqa: E402
+from app.db import Base, engine  # noqa: E402
+
+Base.metadata.create_all(bind=engine)
+client = TestClient(app)
+
+
+def test_full_agent_flow():
+    # 0 root
+    r = client.get("/")
+    assert r.status_code == 200 and r.json()["name"] == "TESTORA"
+
+    # 1 create project with demo sample source
+    sample = Path(__file__).resolve().parents[2] / "samples" / "demo_project"
+    r = client.post("/projects", json={"name": "Demo", "description": "Demo inscription", "source_path": str(sample)})
+    assert r.status_code == 200, r.text
+    pid = r.json()["id"]
+
+    # 2 analyze spec
+    spec = (sample / "spec.txt").read_text(encoding="utf-8")
+    r = client.post(f"/projects/{pid}/analyze-spec", json={"text": spec})
+    assert r.status_code == 200, r.text
+    assert r.json()["count"] > 0
+    reqs = client.get(f"/projects/{pid}/requirements").json()
+    assert len(reqs) >= 4
+
+    # 3 code analysis
+    r = client.get(f"/projects/{pid}/code/analyze")
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"]["python_files_count"] >= 1
+
+    # 4 file diagnostics (IDE endpoint)
+    r = client.post(f"/projects/{pid}/code/diagnostics", json={"filename": "bad.py", "content": "def oops(:\n    pass\n"})
+    assert r.status_code == 200
+    assert any(i["severity"] == "critical" for i in r.json()["issues"])
+
+    # 5 generate tests
+    r = client.post(f"/projects/{pid}/tests/generate", json={"target": "src/auth.py"})
+    assert r.status_code == 200, r.text
+    assert r.json()["generated_count"] > 0
+    tests = client.get(f"/projects/{pid}/tests").json()
+    assert len(tests) > 0
+
+    # 6 run real pytest on the demo project (should fail on intentional bug)
+    r = client.post(f"/projects/{pid}/tests/run", json={"test_path": str(sample / "tests")})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["run"]["status"] == "failed", body
+    assert body["run"]["summary"]["failed"] >= 1
+    assert len(body["anomalies"]) >= 1
+
+    # 7 anomalies, memory and similarity search
+    anomalies = client.get(f"/projects/{pid}/anomalies").json()
+    assert len(anomalies) >= 1
+    mem = client.get(f"/projects/{pid}/memory").json()
+    assert len(mem) >= 1
+    similar = client.post(f"/projects/{pid}/memory/search", json={"message": "AssertionError expected ValueError for invalid email"}).json()
+    assert len(similar) >= 1
+
+    # 8 memory solutions are auto-validated (no interactive confirmation)
+    mid = mem[0]["id"]
+    assert mem[0]["is_validated"] is True and mem[0]["validated_solution"]
+    r = client.post(f"/projects/{pid}/memory/{mid}/validate", json={"validated_solution": "Valider le format email avec une regex ou email-validator."})
+    assert r.status_code == 200 and r.json()["is_validated"] is True
+
+    # 8b freeform diagnosis auto-detects the technology (no list, no selection)
+    r = client.post(f"/projects/{pid}/diagnose", json={
+        "message": "java.lang.NullPointerException: Cannot invoke method on null at App.java:42",
+        "source": "build CI",
+    })
+    assert r.status_code == 200, r.text
+    diag = r.json()
+    assert diag["severity"] in ("high", "medium", "critical")
+    assert diag["detected_technology"] == "java"
+    assert any(a["detected_technology"] == "java" for a in client.get(f"/projects/{pid}/anomalies").json())
+    mem_all = client.get(f"/projects/{pid}/memory").json()
+    assert any(m["language"] == "java" for m in mem_all)
+
+    # 9 chat
+    r = client.post("/chat", json={"project_id": pid, "message": "Prépare un rapport de qualité"})
+    assert r.status_code == 200 and r.json()["answer"]
+
+    # 10 report
+    r = client.post(f"/projects/{pid}/reports")
+    assert r.status_code == 200, r.text
+    report = client.get(f"/projects/{pid}/reports/latest").json()
+    assert report["requirements"]["total"] >= 4
+    assert report["requirements"]["covered_by_tests"] >= 4
+    assert report["anomalies"]["total"] >= 1
+
+    # 11 summary
+    summary = client.get(f"/projects/{pid}/summary").json()
+    assert summary["counts"]["runs"] >= 1
+
+
+def test_autonomous_cycle_without_validations():
+    """A single chat request runs the full QA cycle autonomously."""
+    sample = Path(__file__).resolve().parents[2] / "samples" / "demo_project"
+    r = client.post("/projects", json={"name": "Autonome", "description": "Cycle complet", "source_path": str(sample)})
+    assert r.status_code == 200, r.text
+    pid = r.json()["id"]
+    spec = (sample / "spec.txt").read_text(encoding="utf-8")
+
+    r = client.post("/chat", json={
+        "project_id": pid,
+        "message": "Exécute le cycle complet en autonomie : analyse, génération, exécution, diagnostic et rapport.",
+        "context": {"spec_text": spec},
+    })
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["safety"]["mode"] == "autonomous"
+    assert body["safety"]["requires_validation"] == []
+    tools = {a["tool"]: a["status"] for a in body["actions"]}
+    assert tools.get("analyze-spec") == "executed"
+    assert tools.get("analyze-code") == "executed"
+    assert tools.get("generate-tests") == "executed"
+    assert tools.get("run-tests") == "executed"
+    assert tools.get("report") == "executed"
+    assert "Actions exécutées automatiquement" in body["answer"]
+    assert client.get(f"/projects/{pid}/reports").json()
+    assert all(m["is_validated"] for m in client.get(f"/projects/{pid}/memory").json())
+
+
+def test_test_lab_autonomous_without_target():
+    """Test lab runs generation, execution, diagnosis and report without targeting a file/module."""
+    sample = Path(__file__).resolve().parents[2] / "samples" / "demo_project"
+    r = client.post("/projects", json={"name": "Labo", "description": "Sans ciblage", "source_path": str(sample)})
+    assert r.status_code == 200, r.text
+    pid = r.json()["id"]
+    r = client.post(f"/projects/{pid}/analyze-spec", json={"text": (sample / "spec.txt").read_text(encoding="utf-8")})
+    assert r.status_code == 200
+
+    r = client.post("/chat", json={
+        "project_id": pid,
+        "message": "Génère et exécute les tests automatiquement, diagnostique les échecs et génère le rapport qualité.",
+        "context": {},
+    })
+    assert r.status_code == 200, r.text
+    tools = {a["tool"]: a["status"] for a in r.json()["actions"]}
+    assert tools.get("generate-tests") == "executed"
+    assert tools.get("run-tests") == "executed"
+    assert tools.get("report") == "executed"
+    assert client.get(f"/projects/{pid}/runs").json()
+    assert client.get(f"/projects/{pid}/reports/latest").json()
+
+
+def test_project_upload_and_report_revue_detail(tmp_path, monkeypatch):
+    """Any developer can upload a zip project and open a detailed revue report."""
+    import io
+    import zipfile
+
+    monkeypatch.setenv("TESTORA_WORKSPACE", str(tmp_path / "workspace"))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("mon-app/app.py", "def add(a, b):\n    return a + b\n")
+        zf.writestr("../evil.txt", "should be ignored")
+        zf.writestr("mon-app/.env", "SECRET=do-not-extract")
+    buf.seek(0)
+
+    r = client.post(
+        "/projects/upload",
+        data={"name": "Mon App", "description": "Import web"},
+        files={"file": ("mon-app.zip", buf.getvalue(), "application/zip")},
+    )
+    assert r.status_code == 200, r.text
+    pid = r.json()["id"]
+    src = Path(r.json()["source_path"])
+    assert (src / "app.py").is_file()
+    assert not (src / ".env").exists()
+    assert not (src.parents[1] / "evil.txt").exists()
+
+    r = client.post(f"/projects/{pid}/reports")
+    assert r.status_code == 200, r.text
+    created = r.json()
+    assert created["title"].startswith("Revue #")
+    detail = client.get(f"/projects/{pid}/reports/{created['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["content"]["project"]["name"] == "Mon App"
+

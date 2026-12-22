@@ -1,0 +1,8 @@
+Cahier des charges - Module inscription (démo)
+
+1. Le système doit permettre à un utilisateur de créer un compte avec un nom d'utilisateur, un email et un mot de passe.
+2. Le système doit refuser un nom d'utilisateur trop court (moins de 3 caractères).
+3. Le système doit refuser un email invalide.
+4. Le système doit refuser un mot de passe faible (moins de 8 caractères).
+5. En cas de données invalides, le système doit retourner une erreur de validation claire.
+6. Le système doit répondre en moins de 2 secondes pour une inscription (exigence non fonctionnelle).

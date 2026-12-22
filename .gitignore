@@ -1,0 +1,16 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/
+venv/
+.env
+testora.db
+workspace/
+node_modules/
+.next/
+dist/
+out/
+*.vsix
+*.tsbuildinfo
+.testora-report.json
+.DS_Store

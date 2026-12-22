@@ -9,6 +9,103 @@ from .. import models, schemas
 router = APIRouter(prefix="/projects/{project_id}", tags=["reports"])
 
 
+def _build_report_details(db: Session, project_id: int, as_of: datetime) -> dict:
+    if as_of.tzinfo is not None:
+        as_of = as_of.replace(tzinfo=None)
+
+    requirements = (
+        db.query(models.Requirement)
+        .filter(models.Requirement.project_id == project_id)
+        .order_by(models.Requirement.id)
+        .all()
+    )
+    tests = (
+        db.query(models.TestCase)
+        .filter(models.TestCase.project_id == project_id)
+        .order_by(models.TestCase.id)
+        .all()
+    )
+    runs = (
+        db.query(models.TestRun)
+        .filter(models.TestRun.project_id == project_id, models.TestRun.created_at <= as_of)
+        .order_by(models.TestRun.id)
+        .all()
+    )
+    anomalies = (
+        db.query(models.Anomaly)
+        .filter(models.Anomaly.project_id == project_id, models.Anomaly.created_at <= as_of)
+        .order_by(models.Anomaly.id)
+        .all()
+    )
+
+    tests_by_requirement = {}
+    for test in tests:
+        if test.requirement_req_id:
+            tests_by_requirement.setdefault(test.requirement_req_id, []).append(test.test_id)
+
+    return {
+        "requirement_details": [
+            {
+                "req_id": requirement.req_id,
+                "title": requirement.title,
+                "type": requirement.type,
+                "description": requirement.description,
+                "priority": requirement.priority,
+                "status": requirement.status,
+                "ambiguities": requirement.ambiguities,
+                "tests": tests_by_requirement.get(requirement.req_id, []),
+            }
+            for requirement in requirements
+        ],
+        "test_cases": [
+            {
+                "test_id": test.test_id,
+                "name": test.name,
+                "type": test.type,
+                "requirement_req_id": test.requirement_req_id,
+                "feature": test.feature,
+                "preconditions": test.preconditions,
+                "test_data": test.test_data,
+                "steps": test.steps or [],
+                "expected_result": test.expected_result,
+                "priority": test.priority,
+                "status": test.status,
+            }
+            for test in tests
+        ],
+        "execution_history": [
+            {
+                "id": run.id,
+                "status": run.status,
+                "tool": run.tool,
+                "command": run.command,
+                "summary": run.summary or {},
+                "created_at": run.created_at.isoformat() + "Z",
+            }
+            for run in runs
+        ],
+        "anomaly_details": [
+            {
+                "id": anomaly.id,
+                "run_id": anomaly.run_id,
+                "test_name": anomaly.test_name,
+                "severity": anomaly.severity,
+                "kind": anomaly.kind,
+                "message": anomaly.message,
+                "file_path": anomaly.file_path,
+                "line": anomaly.line,
+                "probable_cause": anomaly.probable_cause,
+                "suggestion": anomaly.suggestion,
+                "confidence": anomaly.confidence,
+                "status": anomaly.status,
+                "detected_technology": anomaly.detected_technology,
+                "created_at": anomaly.created_at.isoformat() + "Z",
+            }
+            for anomaly in anomalies
+        ],
+    }
+
+
 def _build_report(db: Session, project: models.Project) -> dict:
     reqs = db.query(models.Requirement).filter(models.Requirement.project_id == project.id).all()
     tests = db.query(models.TestCase).filter(models.TestCase.project_id == project.id).all()
@@ -24,9 +121,10 @@ def _build_report(db: Session, project: models.Project) -> dict:
         by_severity[a.severity] = by_severity.get(a.severity, 0) + 1
 
     last_run = runs[-1] if runs else None
+    generated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     return {
         "project": {"id": project.id, "name": project.name, "source_path": project.source_path},
-        "generated_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
+        "generated_at": generated_at.isoformat() + "Z",
         "requirements": {
             "total": req_total,
             "covered_by_tests": req_covered,
@@ -65,6 +163,7 @@ def _build_report(db: Session, project: models.Project) -> dict:
             }
             for r in reqs
         ],
+        **_build_report_details(db, project.id, generated_at),
     }
 
 
@@ -107,4 +206,17 @@ def get_report(project_id: int, report_id: int, db: Session = Depends(get_db)):
     ).first()
     if not report:
         raise HTTPException(404, "Revue introuvable")
-    return report
+    content = dict(report.content or {})
+    missing_details = {
+        key: value
+        for key, value in _build_report_details(db, project_id, report.created_at).items()
+        if key not in content
+    }
+    content.update(missing_details)
+    return {
+        "id": report.id,
+        "project_id": report.project_id,
+        "title": report.title,
+        "content": content,
+        "created_at": report.created_at,
+    }

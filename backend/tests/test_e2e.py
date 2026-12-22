@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 
 os.environ["TESTORA_DB_URL"] = "sqlite:///:memory:"
 
@@ -9,7 +10,8 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.main import app  # noqa: E402
-from app.db import Base, engine  # noqa: E402
+from app import models  # noqa: E402
+from app.db import Base, SessionLocal, engine  # noqa: E402
 
 Base.metadata.create_all(bind=engine)
 client = TestClient(app)
@@ -216,4 +218,79 @@ def test_project_upload_and_report_revue_detail(tmp_path, monkeypatch):
     detail = client.get(f"/projects/{pid}/reports/{created['id']}")
     assert detail.status_code == 200
     assert detail.json()["content"]["project"]["name"] == "Mon App"
+
+
+def test_report_detail_contains_historical_requirements_tests_runs_and_anomalies():
+    r = client.post("/projects", json={"name": "Historique détaillé"})
+    assert r.status_code == 200, r.text
+    pid = r.json()["id"]
+    before_report = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=1)
+
+    with SessionLocal() as db:
+        db.add(models.Requirement(
+            project_id=pid,
+            req_id="REQ-REPORT",
+            title="Créer un compte",
+            description="Un compte utilisateur peut être créé.",
+            priority="high",
+        ))
+        db.add(models.TestCase(
+            project_id=pid,
+            test_id="TC-REPORT",
+            name="Création nominale",
+            requirement_req_id="REQ-REPORT",
+            preconditions="Utilisateur non inscrit",
+            test_data="email valide",
+            steps=["Saisir les informations", "Valider"],
+            expected_result="Le compte est créé",
+        ))
+        db.add(models.TestRun(
+            project_id=pid,
+            status="failed",
+            tool="pytest",
+            command="pytest tests",
+            summary={"failed": 1},
+            created_at=before_report,
+        ))
+        db.add(models.Anomaly(
+            project_id=pid,
+            test_name="Création nominale",
+            severity="high",
+            message="La création échoue.",
+            probable_cause="Validation incorrecte.",
+            suggestion="Corriger la validation.",
+            created_at=before_report,
+        ))
+        legacy_report = models.Report(
+            project_id=pid,
+            title="Rapport ancien",
+            content={},
+            created_at=before_report + timedelta(milliseconds=100),
+        )
+        db.add(legacy_report)
+        db.commit()
+        legacy_report_id = legacy_report.id
+
+    created = client.post(f"/projects/{pid}/reports")
+    assert created.status_code == 200, created.text
+    report_id = created.json()["id"]
+    future = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)
+    with SessionLocal() as db:
+        db.add(models.TestRun(project_id=pid, status="passed", created_at=future))
+        db.add(models.Anomaly(project_id=pid, message="Anomalie postérieure", created_at=future))
+        db.commit()
+
+    detail = client.get(f"/projects/{pid}/reports/{report_id}")
+    assert detail.status_code == 200, detail.text
+    content = detail.json()["content"]
+    assert [item["req_id"] for item in content["requirement_details"]] == ["REQ-REPORT"]
+    assert [item["test_id"] for item in content["test_cases"]] == ["TC-REPORT"]
+    assert [item["summary"] for item in content["execution_history"]] == [{"failed": 1}]
+    assert [item["message"] for item in content["anomaly_details"]] == ["La création échoue."]
+
+    legacy_detail = client.get(f"/projects/{pid}/reports/{legacy_report_id}")
+    assert legacy_detail.status_code == 200, legacy_detail.text
+    legacy_content = legacy_detail.json()["content"]
+    assert [item["summary"] for item in legacy_content["execution_history"]] == [{"failed": 1}]
+    assert [item["message"] for item in legacy_content["anomaly_details"]] == ["La création échoue."]
 

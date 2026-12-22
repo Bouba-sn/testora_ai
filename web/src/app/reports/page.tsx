@@ -65,7 +65,7 @@ export default function ReportsPage() {
     <div>
       <PageHeader
         title="Revues & rapports"
-        subtitle="Chaque entrée de l'historique porte le titre « Revue » et ouvre son rapport détaillé en un clic."
+        subtitle="Ouvrez une revue pour consulter ses exigences, scénarios, exécutions, anomalies et recommandations."
         actions={
           <>
             <button className="secondary" onClick={exportJson} disabled={!report}>

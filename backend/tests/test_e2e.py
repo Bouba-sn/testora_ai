@@ -131,6 +131,36 @@ def test_autonomous_cycle_without_validations():
     assert all(m["is_validated"] for m in client.get(f"/projects/{pid}/memory").json())
 
 
+def test_automatic_diagnosis_scans_project_without_error_message(tmp_path, monkeypatch):
+    from app.services.llm import AIOrchestrator
+
+    async def diagnose_issue(self, message, context=""):
+        return {
+            "severity": "high",
+            "confidence": "confirmed",
+            "probable_cause": "Erreur de syntaxe détectée.",
+            "suggestion": "Corriger la syntaxe.",
+            "technology": "python",
+        }
+
+    monkeypatch.setattr(AIOrchestrator, "diagnose", diagnose_issue)
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "broken.py").write_text("def broken(:\n    pass\n", encoding="utf-8")
+
+    r = client.post("/projects", json={"name": "Diagnostic automatique", "source_path": str(source)})
+    assert r.status_code == 200, r.text
+    pid = r.json()["id"]
+
+    r = client.post(f"/projects/{pid}/diagnose/automatic")
+    assert r.status_code == 200, r.text
+    result = r.json()
+    assert result["scanned_files_count"] == 1
+    assert len(result["anomalies"]) == 1
+    assert result["anomalies"][0]["file_path"] == "broken.py"
+    assert result["anomalies"][0]["kind"] == "confirmed"
+
+
 def test_test_lab_autonomous_without_target():
     """Test lab runs generation, execution, diagnosis and report without targeting a file/module."""
     sample = Path(__file__).resolve().parents[2] / "samples" / "demo_project"

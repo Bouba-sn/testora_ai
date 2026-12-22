@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
+from ..services.code_intel import analyze_python_project
 from ..db import get_db
 from .. import models, schemas
 from ..services.diagnostic import find_similar_memories, diagnose_freeform
@@ -30,6 +31,62 @@ async def diagnose_error(project_id: int, payload: schemas.FreeDiagnoseRequest, 
         source=payload.source,
         file_path=payload.file_path,
     )
+
+
+@router.post("/diagnose/automatic")
+async def diagnose_project_automatically(
+    project_id: int,
+    payload: Optional[schemas.AutomaticDiagnoseRequest] = None,
+    db: Session = Depends(get_db),
+):
+    """Analyze the configured project source and record detected Python issues."""
+    project = db.get(models.Project, project_id)
+    if not project:
+        raise HTTPException(404, "Projet introuvable")
+    if not project.source_path:
+        raise HTTPException(400, "Aucun chemin source configuré pour ce projet")
+
+    analysis = analyze_python_project(project.source_path)
+    if not analysis.get("exists"):
+        raise HTTPException(400, analysis.get("error", "Chemin source introuvable"))
+    if not analysis.get("python_files"):
+        raise HTTPException(400, "Aucun fichier Python détectable dans le chemin source du projet")
+
+    findings = [
+        {**issue, "kind": "confirmed"}
+        for issue in analysis.get("syntax_errors", [])
+    ] + [
+        {
+            **issue,
+            "kind": {
+                "confirmed": "confirmed",
+                "recommendation": "recommendation",
+            }.get(issue.get("confidence"), "risk"),
+        }
+        for issue in analysis.get("risks", [])
+    ]
+    anomalies = []
+    source = (payload.source if payload else "").strip() or "Analyse automatique"
+    for finding in findings:
+        anomaly = await diagnose_freeform(
+            db,
+            project,
+            message=finding.get("message", "Anomalie détectée par l'analyse automatique"),
+            technology="python",
+            source=source,
+            file_path=finding.get("file", ""),
+        )
+        anomaly.line = finding.get("line")
+        anomaly.kind = finding["kind"]
+        db.add(anomaly)
+        db.commit()
+        db.refresh(anomaly)
+        anomalies.append(schemas.AnomalyOut.model_validate(anomaly))
+
+    return {
+        "scanned_files_count": len(analysis["python_files"]),
+        "anomalies": anomalies,
+    }
 
 
 @router.get("/memory", response_model=List[schemas.MemoryOut])

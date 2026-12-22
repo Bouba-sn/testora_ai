@@ -150,3 +150,7 @@ class FreeDiagnoseRequest(BaseModel):
     technology: str = ""
     source: str = ""
     file_path: str = ""
+
+
+class AutomaticDiagnoseRequest(BaseModel):
+    source: str = ""

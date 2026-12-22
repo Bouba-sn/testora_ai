@@ -539,9 +539,14 @@ code {
 .ax-donut-center b { font-size: 28px; font-weight: 800; letter-spacing: -1px; color: var(--text); line-height: 1; }
 .ax-donut-center span { font-size: 10px; color: var(--muted); font-weight: 600; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.6px; }
 .ax-donut-legend { flex: 1; display: flex; flex-direction: column; gap: 13px; }
-.ax-dl-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; }
-.ax-dl-row span { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
-.ax-dl-row b { font-size: 14px; font-weight: 700; color: var(--text); }
+.ax-dl-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; font-size: 12.5px; }
+.ax-dl-row span { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); }
+.ax-dl-row b { flex: none; font-size: 14px; font-weight: 700; color: var(--text); }
+.ax-results-panel { container-type: inline-size; }
+@container (max-width: 360px) {
+  .ax-results-panel .ax-donut-layout { flex-direction: column; align-items: center; justify-content: center; }
+  .ax-results-panel .ax-donut-legend { flex: none; width: 100%; }
+}
 
 /* Horizontal Bars Panel (Work by severity / coverage) */
 .ax-hbars { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 14px; }
@@ -628,6 +633,7 @@ code {
   .ax-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ax-quick-grid { grid-template-columns: 1fr; }
   .ax-donut-layout { flex-direction: column; align-items: flex-start; }
+  .ax-donut-legend { flex: none; width: 100%; }
   .report-summary-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 480px) {

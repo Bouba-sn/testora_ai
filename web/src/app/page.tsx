@@ -454,7 +454,7 @@ export default function Dashboard() {
         </div>
 
         {/* Panel 2: Donut Results */}
-        <div className="ax-panel">
+        <div className="ax-panel ax-results-panel">
           <div className="ax-panel-head">
             <div>
               <div className="ax-panel-title">Résultats des tests</div>

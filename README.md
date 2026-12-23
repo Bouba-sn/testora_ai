@@ -23,11 +23,15 @@ cd backend
 py -3 -m venv .venv
 # Windows: .venv\Scripts\activate
 py -m pip install -r requirements.txt
-# optionnel: connecter un modèle gratuit (Gemini Free Tier, Ollama, OpenRouter :free) — voir docs/FREE_MODEL.md
+# Construire l'image d'exécution isolée des tests (depuis backend/)
+docker build -t testora-python-sandbox:latest -f sandbox/Dockerfile sandbox
+# optionnel: connecter Gemini avec Ollama en repli — voir docs/FREE_MODEL.md
 py -m uvicorn app.main:app --host 127.0.0.1 --reload --port 8000
 ```
 API: http://127.0.0.1:8000 (docs: http://127.0.0.1:8000/docs, santé: /health)
 > Sur Windows, `127.0.0.1` évite les conflits avec un autre service écoutant sur `::1:8000`.
+> Docker Desktop doit être démarré avec un moteur Linux fonctionnel. Sur Windows, installez/activez WSL 2 si demandé par Docker Desktop (puis redémarrez Windows); vérifiez avec `wsl --status` et `docker run --rm hello-world`. Le runner recherche aussi le CLI dans les emplacements standards Windows; pour construire l'image, assurez-vous que `docker` est dans le PATH ou utilisez son chemin complet. Si l'image n'est pas construite, l'exécution des tests échoue explicitement; elle ne bascule pas en exécution locale.
+> L'image inclut Python 3.12, Pytest et `pytest-json-report`; les dépendances propres au projet testé ne sont pas installées automatiquement. Utiliser une image de sandbox personnalisée et fiable via `TESTORA_SANDBOX_IMAGE` si nécessaire.
 
 Tests automatisés : `py -m pytest backend/tests -q` (depuis la racine).
 
@@ -65,16 +69,17 @@ py bridge.py
 2. Renseigner `source_path` vers `samples/demo_project`.
 3. Lancer l'analyse code + génération des tests + exécution Pytest.
 4. Voir l'échec, le diagnostic et la proposition de correction.
-5. Relancer → la mémoire enregistre automatiquement l'occurrence et valide la solution réutilisable.
+5. Relancer → la mémoire enregistre l'occurrence; une suggestion n'est validée qu'après vérification explicite.
 6. Générer le rapport qualité.
-7. Mode autonome : une seule demande dans l'Assistant (« Exécute un cycle complet en autonomie ») ou la commande IDE « TESTORA: Cycle autonome complet » enchaîne analyse, génération, exécution, diagnostic, mémoire et rapport sans validation intermédiaire.
+7. Mode autonome : une seule demande dans l'Assistant (« Exécute un cycle complet en autonomie ») ou la commande IDE « TESTORA: Cycle autonome complet » enchaîne les actions QA disponibles sans validation intermédiaire. Les tests générés sans vérification d'un comportement restent ignorés/non vérifiés et ne sont jamais présentés comme réussis.
 
 ## Sécurité / limites
 - Agent autonome: aucune confirmation interactive requise pour les actions QA; aucune modification du code source du projet (scripts générés dans le workspace TESTORA).
-- Exécution limitée au workspace TESTORA ou au `source_path` du projet (jamais en production).
+- Runner Docker par défaut: snapshot du projet sans fichiers secrets connus, mounts en lecture seule, sans réseau, utilisateur non-root, limites CPU/mémoire/processus et système de fichiers du conteneur en lecture seule. La commande Docker doit être disponible.
+- `TESTORA_RUNNER_MODE=local` désactive l'isolation: réservé au développement sur du code de confiance, jamais comme configuration de présentation.
 - Les documents/fichiers sont traités comme données non fiables; pas d'exécution d'instructions contenues dans les documents.
-- Ne pas envoyer de secrets à l'IA; configurer `.env` localement.
-- Modèle IA gratuit optionnel (Gemini `gemini-3.5-flash-lite` palier Free, Ollama, OpenRouter `:free`) : guide pas-à-pas dans `docs/FREE_MODEL.md`. Fallback heuristique local si aucun modèle configuré.
+- Les contenus de projet fournis à l'IA sont transmis au fournisseur configuré; retirer les secrets des documents et données analysés. Les clés de configuration du backend ne sont pas ajoutées au prompt.
+- Gemini peut basculer vers Ollama local lorsque la requête distante échoue; si aucun fournisseur ne répond, la réponse heuristique est explicitement signalée. Voir `docs/FREE_MODEL.md`.
 
 ## Stack
 Python, FastAPI, SQLite, Pytest, Next.js, TypeScript, VS Code Extension API, Gemini API (optionnel).

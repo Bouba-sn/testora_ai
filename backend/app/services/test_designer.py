@@ -93,23 +93,25 @@ def generate_test_cases(db: Session, project: models.Project, requirements: List
 
 
 def generate_pytest_script(project: models.Project, cases: List[models.TestCase], workspace: str) -> str:
-    """Generate a safe pytest skeleton (no project code modification)."""
-    proj_dir = Path(workspace) / f"project_{project.id}" / "generated_tests"
+    """Write traceable scenarios without claiming unverified behavior passed."""
+    project_dir = Path(workspace) / f"project_{project.id}"
+    proj_dir = project_dir / "generated_tests"
     proj_dir.mkdir(parents=True, exist_ok=True)
+    (Path(workspace) / "__init__.py").touch(exist_ok=True)
+    (project_dir / "__init__.py").touch(exist_ok=True)
+    (proj_dir / "__init__.py").touch(exist_ok=True)
     script = proj_dir / "test_testora_generated.py"
 
     lines: List[str] = []
     lines.append('"""')
-    lines.append("Tests générés par TESTORA (MVP).")
-    lines.append("Ces tests sont des squelettes à adapter: ils vérifient la traçabilité exigence/test.")
-    lines.append("TESTORA ne modifie pas le code source du projet; les scripts sont générés et exécutés automatiquement dans le workspace dédié.")
+    lines.append("Scénarios générés par TESTORA, en attente d'une implémentation vérifiable.")
+    lines.append("Un scénario non relié à un appel réel du projet est explicitement ignoré, jamais réussi.")
     lines.append('"""')
     lines.append("import pytest")
     lines.append("")
 
     for tc in cases:
         fname = f"test_{_slug(tc.test_id + '_' + tc.name)}"
-        lines.append(f"@pytest.mark.xfail(reason='Squelette généré par TESTORA - à compléter/adapter au projet', strict=False)")
         lines.append(f"def {fname}():")
         lines.append(f"    \"\"\"{tc.test_id} [{tc.type}] - {tc.name}")
         lines.append(f"    Exigence: {tc.requirement_req_id or 'N/A'}")
@@ -118,8 +120,7 @@ def generate_pytest_script(project: models.Project, cases: List[models.TestCase]
         lines.append(f"    Étapes: {' | '.join(tc.steps) if isinstance(tc.steps, list) else tc.steps}")
         lines.append(f"    Résultat attendu: {tc.expected_result}")
         lines.append("    \"\"\"")
-        lines.append("    # TODO: remplacer par un appel réel au code du projet et une assertion concrète.")
-        lines.append("    assert True, 'Squelette TESTORA: compléter ce test avec le comportement réel.'")
+        lines.append("    pytest.skip('Non vérifié : les conditions nécessaires à l’exécution de ce test ne sont pas réunies.')")
         lines.append("")
 
     script.write_text("\n".join(lines), encoding="utf-8")

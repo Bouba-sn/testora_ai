@@ -90,6 +90,19 @@ async def upload_project(
     if not project_name:
         raise HTTPException(400, "Nom du projet requis")
 
+    extract_entries = safe_entries
+    if safe_entries:
+        first_parts = [rel.parts for _, rel in safe_entries]
+        common_root = first_parts[0][0] if first_parts and len(first_parts[0]) > 1 else None
+        if common_root and all(
+            len(parts) > 1 and parts[0] == common_root
+            for parts in first_parts
+        ):
+            extract_entries = [
+                (info, Path(*rel.parts[1:]))
+                for info, rel in safe_entries
+            ]
+
     workspace = Path(os.getenv("TESTORA_WORKSPACE", "./workspace"))
     p = models.Project(name=project_name, description=(description or "").strip(), source_path="")
     db.add(p)
@@ -100,9 +113,10 @@ async def upload_project(
     try:
         dest.mkdir(parents=True, exist_ok=True)
         with zf:
-            for info, rel in safe_entries:
+            for info, rel in extract_entries:
                 target = (dest / rel).resolve()
-                if not str(target).startswith(str(dest.resolve())):
+                dest_resolved = dest.resolve()
+                if target != dest_resolved and dest_resolved not in target.parents:
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(info) as src, open(target, "wb") as out:

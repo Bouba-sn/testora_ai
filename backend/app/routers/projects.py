@@ -75,7 +75,7 @@ async def upload_project(
             if rel is None:
                 continue
             if info.file_size > 10 * 1024 * 1024:
-                continue
+                raise HTTPException(413, "Fichier trop volumineux dans l'archive (max 10 Mo)")
             total_size += info.file_size
             if total_size > MAX_UNCOMPRESSED_BYTES:
                 raise HTTPException(413, "Archive décompressée trop volumineuse (max 80 Mo)")
@@ -85,6 +85,13 @@ async def upload_project(
         zf.close()
 
     zf = zipfile.ZipFile(io.BytesIO(raw))
+
+    first_parts = {rel.parts[0] for _, rel in safe_entries}
+    strip_root = (
+        next(iter(first_parts))
+        if len(first_parts) == 1 and safe_entries and all(len(rel.parts) > 1 for _, rel in safe_entries)
+        else None
+    )
 
     project_name = (name or "").strip()[:80] or Path(filename).stem[:80] or "Projet importé"
     if not project_name:
@@ -99,15 +106,34 @@ async def upload_project(
     dest = workspace / f"project_{p.id}" / "source"
     try:
         dest.mkdir(parents=True, exist_ok=True)
+        resolved_dest = dest.resolve()
         with zf:
+            extracted_size = 0
             for info, rel in safe_entries:
-                target = (dest / rel).resolve()
-                if not str(target).startswith(str(dest.resolve())):
+                relative_path = Path(*rel.parts[1:]) if strip_root else rel
+                target = (resolved_dest / relative_path).resolve()
+                try:
+                    if os.path.commonpath((str(resolved_dest), str(target))) != str(resolved_dest):
+                        continue
+                except ValueError:
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(info) as src, open(target, "wb") as out:
-                    out.write(src.read())
-    except Exception:
+                    file_size = 0
+                    while True:
+                        chunk = src.read(64 * 1024)
+                        if not chunk:
+                            break
+                        file_size += len(chunk)
+                        extracted_size += len(chunk)
+                        if file_size > 10 * 1024 * 1024 or extracted_size > MAX_UNCOMPRESSED_BYTES:
+                            raise HTTPException(413, "Archive décompressée trop volumineuse")
+                        out.write(chunk)
+    except HTTPException:
+        db.delete(p)
+        db.commit()
+        raise
+    except (OSError, RuntimeError, EOFError, zipfile.BadZipFile):
         db.delete(p)
         db.commit()
         raise HTTPException(500, "Impossible d'extraire l'archive")

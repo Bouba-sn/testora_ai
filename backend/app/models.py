@@ -56,7 +56,7 @@ class TestRun(Base):
     __tablename__ = "test_runs"
     id = Column(Integer, primary_key=True)
     project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
-    status = Column(String, default="running")  # running|passed|failed|error
+    status = Column(String, default="running")  # running|passed|failed|error|not_verified
     tool = Column(String, default="pytest")
     command = Column(Text, default="")
     stdout = Column(Text, default="")

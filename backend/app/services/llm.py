@@ -178,7 +178,7 @@ class AIOrchestrator:
             "Tu es TESTORA Copilot, un agent IA autonome d'assurance qualité logicielle. "
             "Tu exécutes les actions demandées directement, sans demander de confirmation à l'utilisateur. "
             "Réponds de façon claire, concrète et honnête. Distingue faits confirmés, risques et hypothèses. "
-            "Les actions restent limitées au workspace TESTORA ou au source_path du projet, jamais en production. "
+            "Les actions restent limitées au workspace TESTORA ou au source_path du projet; ne contacte pas de services de production et ne modifie pas le code source. "
             + scope + " "
             f"\n\nCONTEXTE PROJET (JSON): {json.dumps(project_summary, ensure_ascii=False)[:6000]}\n"
             f"DEMANDE UTILISATEUR: {message}\n"
@@ -186,24 +186,7 @@ class AIOrchestrator:
         raw = await self.llm.generate(prompt)
         if raw:
             return raw.strip()
-        # Fallback rule-based response (autonomous, no confirmation gates)
-        m = message.lower()
-        if "autonom" in m or "cycle complet" in m or "bout en bout" in m:
-            return "Cycle autonome lancé : analyse du projet, génération des tests, exécution, diagnostic, mémoire et rapport s'enchaînent automatiquement."
-        if "analy" in m and "projet" in m:
-            return "Analyse du projet effectuée automatiquement : structure, risques et erreurs de syntaxe sont remontés ci-dessous."
-        if "test" in m and ("gén" in m or "gener" in m):
-            return "Scénarios et script de tests générés automatiquement dans le workspace dédié TESTORA."
-        if "exécut" in m or "execut" in m or "lance" in m:
-            return "Exécution des tests lancée automatiquement dans l'environnement local autorisé, suivie du diagnostic des échecs et de la mise à jour de la mémoire."
-        if "pourquoi" in m or "erreur" in m or "échou" in m or "echou" in m:
-            return (
-                "Diagnostic autonome : toute erreur ou stack trace (Python, JS/TS, Java, PHP, C#, Go, SQL, logs CI) est analysée, "
-                "avec cause probable, suggestion et enregistrement en mémoire. Collez le message dans « Diagnostics > Diagnostic libre » si besoin."
-            )
-        if "rapport" in m or "bilan" in m:
-            return "Rapport qualité généré automatiquement : exigences couvertes, tests exécutés, anomalies et risques restants."
         return (
-            "Je suis TESTORA Copilot, agent autonome. J'enchaîne sans validation intermédiaire : analyse du cahier des charges et du code, "
-            "génération et exécution de tests, diagnostic multi-technologies, mémoire et rapport qualité."
+            "Aucun fournisseur IA n'a fourni de réponse. Les actions déterministes éventuellement exécutées "
+            "sont listées séparément; je ne peux pas confirmer d'autres résultats sans modèle disponible."
         )

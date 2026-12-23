@@ -5,6 +5,11 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 os.environ["TESTORA_DB_URL"] = "sqlite:///:memory:"
+os.environ["TESTORA_RUNNER_MODE"] = "local"
+os.environ["GEMINI_API_KEY"] = ""
+os.environ["OLLAMA_ENABLED"] = "false"
+os.environ["TESTORA_LLM_BASE_URL"] = ""
+os.environ["TESTORA_LLM_API_KEY"] = ""
 
 from fastapi.testclient import TestClient
 
@@ -21,6 +26,10 @@ def test_full_agent_flow():
     # 0 root
     r = client.get("/")
     assert r.status_code == 200 and r.json()["name"] == "TESTORA"
+    health = client.get("/health").json()
+    assert health["llm"]["provider_status"] == "not_checked"
+    assert health["llm"]["active_provider"] is None
+    assert "GEMINI_API_KEY" not in repr(health)
 
     # 1 create project with demo sample source
     sample = Path(__file__).resolve().parents[2] / "samples" / "demo_project"
@@ -50,6 +59,12 @@ def test_full_agent_flow():
     r = client.post(f"/projects/{pid}/tests/generate", json={"target": "src/auth.py"})
     assert r.status_code == 200, r.text
     assert r.json()["generated_count"] > 0
+    r = client.post(f"/projects/{pid}/tests/run", json={})
+    assert r.status_code == 200, r.text
+    assert "generated_tests" in r.json()["target"]
+    assert r.json()["run"]["status"] == "not_verified"
+    assert r.json()["run"]["summary"]["passed"] == 0
+    assert r.json()["run"]["summary"]["skipped"] > 0
     tests = client.get(f"/projects/{pid}/tests").json()
     assert len(tests) > 0
 
@@ -69,9 +84,10 @@ def test_full_agent_flow():
     similar = client.post(f"/projects/{pid}/memory/search", json={"message": "AssertionError expected ValueError for invalid email"}).json()
     assert len(similar) >= 1
 
-    # 8 memory solutions are auto-validated (no interactive confirmation)
+    # 8 memory suggestions remain unverified until explicitly validated.
     mid = mem[0]["id"]
-    assert mem[0]["is_validated"] is True and mem[0]["validated_solution"]
+    assert mem[0]["is_validated"] is False
+    assert mem[0]["proposed_solution"] and not mem[0]["validated_solution"]
     r = client.post(f"/projects/{pid}/memory/{mid}/validate", json={"validated_solution": "Valider le format email avec une regex ou email-validator."})
     assert r.status_code == 200 and r.json()["is_validated"] is True
 
@@ -128,9 +144,11 @@ def test_autonomous_cycle_without_validations():
     assert tools.get("generate-tests") == "executed"
     assert tools.get("run-tests") == "executed"
     assert tools.get("report") == "executed"
+    run_action = next(action for action in body["actions"] if action["tool"] == "run-tests")
+    assert "generated_tests" in run_action["result"]["target"]
     assert "Actions exécutées automatiquement" in body["answer"]
     assert client.get(f"/projects/{pid}/reports").json()
-    assert all(m["is_validated"] for m in client.get(f"/projects/{pid}/memory").json())
+    assert all(not m["is_validated"] for m in client.get(f"/projects/{pid}/memory").json())
 
 
 def test_automatic_diagnosis_scans_project_without_error_message(tmp_path, monkeypatch):
@@ -218,6 +236,48 @@ def test_project_upload_and_report_revue_detail(tmp_path, monkeypatch):
     detail = client.get(f"/projects/{pid}/reports/{created['id']}")
     assert detail.status_code == 200
     assert detail.json()["content"]["project"]["name"] == "Mon App"
+
+
+def test_docx_spec_upload_extracts_text_and_rejects_malformed_documents(monkeypatch):
+    import io
+    from docx import Document
+    from app.services.llm import AIOrchestrator
+
+    async def analyze_spec(self, text):
+        assert "créer un compte utilisateur" in text
+        return {
+            "source": "test",
+            "data": {
+                "requirements": [{
+                    "type": "functional",
+                    "title": "Créer un compte utilisateur",
+                    "description": "L'utilisateur peut créer un compte.",
+                    "priority": "high",
+                    "ambiguities": "",
+                }],
+                "missing_info": [],
+            },
+        }
+
+    monkeypatch.setattr(AIOrchestrator, "analyze_spec", analyze_spec)
+    project = client.post("/projects", json={"name": "DOCX"}).json()
+    document = Document()
+    document.add_paragraph("Le système doit créer un compte utilisateur.")
+    buffer = io.BytesIO()
+    document.save(buffer)
+
+    uploaded = client.post(
+        f"/projects/{project['id']}/analyze-spec/upload",
+        files={"file": ("spec.docx", buffer.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["count"] == 1
+
+    malformed = client.post(
+        f"/projects/{project['id']}/analyze-spec/upload",
+        files={"file": ("broken.docx", b"not a DOCX document", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert malformed.status_code == 400
 
 
 def test_report_detail_contains_historical_requirements_tests_runs_and_anomalies():

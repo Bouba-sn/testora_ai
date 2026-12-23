@@ -22,7 +22,7 @@ export default function MemoryPage() {
     <div>
       <PageHeader
         title="Mémoire IA"
-        subtitle="Base de connaissances technique persistante : erreurs récurrentes, causes et solutions validées automatiquement."
+        subtitle="Base de connaissances technique : erreurs récurrentes, causes et solutions proposées, validées uniquement après vérification."
         actions={<Badge tone="ok"><Icon.brain size={12} /> {items.length} entrée(s)</Badge>}
       />
       {err && <Alert kind="error">Erreur : {err}</Alert>}
@@ -52,7 +52,7 @@ export default function MemoryPage() {
                       {m.validated_solution && <div style={{ marginTop: 6, color: "#6ee7b7" }}><b>Validée :</b> {m.validated_solution}</div>}
                     </td>
                     <td>
-                      {m.is_validated ? <Badge tone="ok"><Icon.check size={12} /> auto-validée</Badge> : <Badge tone="neutral">en cours</Badge>}
+                      {m.is_validated ? <Badge tone="ok"><Icon.check size={12} /> validée</Badge> : <Badge tone="warn">non vérifiée</Badge>}
                     </td>
                   </tr>
                 ))}

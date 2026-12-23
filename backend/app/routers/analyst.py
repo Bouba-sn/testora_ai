@@ -5,6 +5,7 @@ from .. import models, schemas
 from ..services.analyst import analyze_spec_text
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["analyst"])
+MAX_SPEC_UPLOAD_BYTES = 10 * 1024 * 1024
 
 @router.get("/requirements", response_model=list[schemas.RequirementOut])
 def list_requirements(project_id: int, db: Session = Depends(get_db)):
@@ -26,7 +27,9 @@ async def analyze_spec_upload(project_id: int, file: UploadFile = File(...), db:
     project = db.get(models.Project, project_id)
     if not project:
         raise HTTPException(404, "Projet introuvable")
-    content = await file.read()
+    content = await file.read(MAX_SPEC_UPLOAD_BYTES + 1)
+    if len(content) > MAX_SPEC_UPLOAD_BYTES:
+        raise HTTPException(413, "Document trop volumineux (max 10 Mo)")
     name = (file.filename or "").lower()
     text = ""
     if name.endswith(('.txt', '.md', '.markdown')):
@@ -45,7 +48,7 @@ async def analyze_spec_upload(project_id: int, file: UploadFile = File(...), db:
             doc = docx.Document(io.BytesIO(content))
             text = "\n".join(p.text for p in doc.paragraphs)
         except Exception:
-            raise HTTPException(400, "DOCX non supporté sans dépendance python-docx. Exportez en TXT/MD ou installez python-docx.")
+            raise HTTPException(400, "Document DOCX invalide ou impossible à lire.")
     else:
         # best effort
         try:

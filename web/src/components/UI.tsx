@@ -46,7 +46,7 @@ export function statusTone(status: string): "ok" | "bad" | "warn" | "info" | "ne
   const s = (status || "").toLowerCase();
   if (["passed", "ok", "validated", "confirmed", "open", "identified"].includes(s)) return "ok";
   if (["failed", "error", "critical", "high"].includes(s)) return "bad";
-  if (["medium", "probable", "running", "pending"].includes(s)) return "warn";
+  if (["medium", "probable", "running", "pending", "not_verified"].includes(s)) return "warn";
   if (["not_run", "functional", "unit", "negative", "boundary"].includes(s)) return "info";
   return "neutral";
 }

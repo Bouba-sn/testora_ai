@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from pathlib import Path
 from ..db import get_db
 from .. import models, schemas
-from ..services.code_intel import analyze_python_project
+from ..services.code_intel import analyze_project
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["code"])
 
@@ -15,7 +15,7 @@ def analyze_code(project_id: int, path: str = None, db: Session = Depends(get_db
     target = path or project.source_path
     if not target:
         raise HTTPException(400, "Aucun chemin source. Renseignez source_path du projet ou passez ?path=")
-    result = analyze_python_project(target)
+    result = analyze_project(target)
     # store quick memory-less summary in report-like form? no. return result.
     return result
 

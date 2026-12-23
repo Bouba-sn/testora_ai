@@ -2,6 +2,7 @@ import ast
 import os
 from pathlib import Path
 from typing import Dict, Any, List
+from .project_language import detect_project_languages, php_test_files
 
 
 def _safe_rel(path: Path, root: Path) -> str:
@@ -94,3 +95,58 @@ def analyze_python_project(root_path: str) -> Dict[str, Any]:
             "potentially_untested_count": len(untested_hint),
         },
     }
+
+
+def analyze_project(root_path: str) -> Dict[str, Any]:
+    """Report project languages and avoid presenting non-Python projects as Python."""
+    root = Path(root_path)
+    if not root.exists():
+        return {"error": f"Chemin introuvable: {root_path}", "exists": False}
+
+    languages = detect_project_languages(root_path)
+    php_files = [
+        str(path.relative_to(root))
+        for path in root.rglob("*.php")
+        if not any(part.lower() in {"vendor", ".git", "node_modules", "build", "dist"} for part in path.parts)
+    ]
+    php_tests = php_test_files(root_path)
+
+    if "python" not in languages:
+        return {
+            "exists": True,
+            "root": str(root),
+            "languages_detected": languages,
+            "python_files": [],
+            "php_files": php_files,
+            "test_files": [str(path.relative_to(root)) for path in php_tests],
+            "functions": [],
+            "classes": [],
+            "syntax_errors": [],
+            "risks": [],
+            "untested_functions_hint": [],
+            "analysis_scope": (
+                "Inventaire PHP uniquement; l'analyse AST disponible ne prend pas encore en charge PHP."
+                if "php" in languages else
+                "Aucun fichier Python ou PHP détecté par l'analyseur."
+            ),
+            "summary": {
+                "python_files_count": 0,
+                "php_files_count": len(php_files),
+                "php_test_files_count": len(php_tests),
+                "functions_count": 0,
+                "classes_count": 0,
+                "syntax_errors_count": 0,
+                "risks_count": 0,
+                "potentially_untested_count": 0,
+            },
+        }
+
+    result = analyze_python_project(root_path)
+    result["languages_detected"] = languages
+    result["php_files"] = php_files
+    result["php_test_files"] = [str(path.relative_to(root)) for path in php_tests]
+    result["summary"]["php_files_count"] = len(php_files)
+    result["summary"]["php_test_files_count"] = len(php_tests)
+    if "php" in languages:
+        result["analysis_scope"] = "Analyse AST Python et inventaire PHP; les tests PHP sont exécutés séparément."
+    return result

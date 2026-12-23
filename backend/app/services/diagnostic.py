@@ -91,18 +91,14 @@ def _upsert_memory(db: Session, project: models.Project, anomaly: models.Anomaly
         existing.description = anomaly.message
         existing.proposed_solution = anomaly.suggestion or existing.proposed_solution
         existing.cause = anomaly.probable_cause or existing.cause
-        existing.validated_solution = existing.proposed_solution
-        existing.is_validated = bool(existing.validated_solution)
         if existing.language in ("", "python", "multi-technologie") and language and language != "multi-technologie":
             existing.language = language
         hist = list(existing.history or [])
         hist.append({"at": now.isoformat() + "Z", "event": "seen_again", "run_id": anomaly.run_id, "test": anomaly.test_name})
-        hist.append({"at": now.isoformat() + "Z", "event": "auto_validated"})
         existing.history = hist[-50:]
         db.add(existing)
         return existing
 
-    solution = anomaly.suggestion or ""
     entry = models.MemoryEntry(
         project_id=project.id,
         fingerprint=fp,
@@ -112,15 +108,14 @@ def _upsert_memory(db: Session, project: models.Project, anomaly: models.Anomaly
         file_path=anomaly.file_path or "",
         context=f"test={anomaly.test_name}",
         cause=anomaly.probable_cause or "",
-        proposed_solution=solution,
-        validated_solution=solution,
-        is_validated=bool(solution),
+        proposed_solution=anomaly.suggestion or "",
+        validated_solution="",
+        is_validated=False,
         occurrences=1,
         first_seen=now,
         last_seen=now,
         history=[
             {"at": now.isoformat() + "Z", "event": "first_seen", "run_id": anomaly.run_id, "test": anomaly.test_name},
-            {"at": now.isoformat() + "Z", "event": "auto_validated"},
         ],
     )
     # store inferred error type in description prefix context

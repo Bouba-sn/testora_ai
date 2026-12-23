@@ -8,20 +8,43 @@ function formatModel(provider?: string) {
   const [kind, ...rest] = provider.split(":");
   const model = rest.join(":");
   if (kind === "gemini" && model) return `Gemini — ${model}`;
+  if (kind === "ollama" && model) return `Ollama — ${model}`;
   if (kind === "openai-compatible" && model) return model;
   return provider;
 }
 
+type LlmHealth = {
+  provider?: string;
+  configured_provider?: string;
+  active_provider?: string | null;
+  provider_status?: string;
+  enabled?: boolean;
+  fallback_enabled?: boolean;
+  gemini_key_status?: string;
+  ollama?: { enabled?: boolean; model?: string; status?: string };
+};
+
 export default function SettingsPage() {
-  const [llm, setLlm] = useState<{ provider?: string; enabled?: boolean } | null>(null);
+  const [llm, setLlm] = useState<LlmHealth | null>(null);
 
   useEffect(() => {
-    api<{ llm?: { provider?: string; enabled?: boolean } }>("/health")
+    api<{ llm?: LlmHealth }>("/health")
       .then((h) => setLlm(h.llm || null))
       .catch(() => setLlm(null));
   }, []);
 
-  const modelLabel = formatModel(llm?.provider);
+  const modelLabel = llm?.active_provider
+    ? formatModel(llm.active_provider)
+    : `${formatModel(llm?.configured_provider || llm?.provider)} (non vérifié)`;
+  const providerMessage = llm?.provider_status === "not_checked"
+    ? "Disponibilité non vérifiée : la santé ne lance pas de requête facturable. Le fournisseur actif sera indiqué après une demande."
+    : llm?.provider_status === "degraded"
+      ? "Fournisseur distant indisponible ; TESTORA a utilisé le moteur heuristique local."
+      : llm?.provider_status === "available"
+        ? "Fournisseur utilisé avec succès lors de la dernière requête."
+        : llm?.provider_status === "local"
+          ? "Aucun fournisseur externe n'a été utilisé; réponse heuristique locale."
+        : "État du fournisseur indisponible.";
 
   return (
     <div>
@@ -49,7 +72,8 @@ export default function SettingsPage() {
               <input value={modelLabel} readOnly />
             </label>
             <div className="small muted">
-              Utilisé pour l&apos;analyse des exigences, le diagnostic d&apos;erreurs et l&apos;assistant du projet actif.
+              {providerMessage}
+              {llm?.fallback_enabled && ` Repli Ollama activé (${llm.ollama?.model || "modèle configuré"}).`}
             </div>
           </div>
         </Card>

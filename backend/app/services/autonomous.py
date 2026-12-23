@@ -1,8 +1,5 @@
-"""Autonomous agent orchestration: execute the full QA cycle without interactive validation.
-
-Safety boundaries remain technical (sandbox paths, no production execution, secrets
-excluded, untrusted input), not interactive confirmation gates.
-"""
+"""Autonomous QA orchestration with sandboxed execution and untrusted inputs."""
+import re
 from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException
@@ -24,6 +21,32 @@ def _wants(message: str, *words: str) -> bool:
     return any(w in message for w in words)
 
 
+def _forbids_action(message: str, action: str) -> bool:
+    if action == "database_write":
+        patterns = (
+            r"\bne\s+(?:touche|modifie|change)\s+pas\s+(?:à\s+)?(?:la\s+)?base\b",
+            r"\bn['’]\s*(?:écris|ecris|modifie|change)\s+pas\s+(?:dans\s+)?(?:la\s+)?base\b",
+            r"\bsans\s+(?:écrire|ecrire|modifier|changer)\s+(?:dans\s+)?(?:la\s+)?base\b",
+            r"\banalyse\s+sans\s+(?:sauvegarde|enregistrement)\b",
+        )
+    elif action == "run":
+        patterns = (
+            r"\bne\s+(?:lance(?:r)?|démarre(?:r)?|execute(?:r)?|exécute(?:r)?|run)\s+(?:surtout\s+)?pas\b",
+            r"\bn['’]\s*(?:execute|exécute|lance|démarre)\s+(?:surtout\s+)?pas\b",
+            r"\bne\s+pas\s+(?:lancer|démarrer|executer|exécuter|run)\b",
+            r"\bsans\s+(?:les\s+|aucune\s+)?(?:lancer|démarrer|executer|exécuter|faire tourner|run)\b",
+            r"\bpas\s+d['’]exécution\b",
+        )
+    elif action == "generate":
+        patterns = (
+            r"\bne\s+(?:génère|generer|générer|crée|créer|écris|ecris)\s+(?:surtout\s+)?pas\b",
+            r"\bsans\s+(?:les\s+)?(?:générer|generer|créer|ecrire|écrire)\b",
+        )
+    else:
+        return False
+    return any(re.search(pattern, message) for pattern in patterns)
+
+
 async def execute_intents(
     db: Session,
     project: models.Project,
@@ -34,6 +57,7 @@ async def execute_intents(
     ctx = context or {}
     m = (message or "").lower()
     full = _wants(m, *FULL_CYCLE_WORDS)
+    database_read_only = _forbids_action(m, "database_write")
     actions: List[Dict[str, Any]] = []
 
     def record(tool: str, fn):
@@ -55,7 +79,7 @@ async def execute_intents(
 
     # 1. Specification / requirements
     spec_text = (ctx.get("spec_text") or "").strip()
-    if spec_text:
+    if spec_text and not database_read_only:
         await record_async("analyze-spec", analyst_router.analyze_spec(
             project_id=project.id, payload=schemas.AnalyzeSpecRequest(text=spec_text), db=db
         ))
@@ -68,7 +92,17 @@ async def execute_intents(
             actions.append({"tool": "analyze-code", "status": "skipped", "reason": "source_path non configuré"})
 
     # 3. Generate tests
-    if full or (_wants(m, "gén", "gener", "cré", "creer", "produi") and "test" in m):
+    tutorial_question = bool(re.search(
+        r"\bcomment\b.{0,80}\b(?:créer|creer|écrire|ecrire|faire)\b.{0,50}\btests?\b",
+        m,
+    ))
+    wants_generation = _wants(m, "gén", "gener", "cré", "creer", "produi", "écri", "ecri")
+    if (
+        not database_read_only
+        and not tutorial_question
+        and not _forbids_action(m, "generate")
+        and (full or (wants_generation and "test" in m))
+    ):
         target = None
         if ctx.get("target"):
             target = str(ctx["target"])
@@ -77,7 +111,11 @@ async def execute_intents(
         ))
 
     # 4. Run tests (diagnoses failures and updates memory automatically)
-    if full or _wants(m, "exécut", "execut", "lance", "run ", "relance"):
+    if (
+        not database_read_only
+        and not _forbids_action(m, "run")
+        and (full or _wants(m, "exécut", "execut", "lance", "run ", "relance"))
+    ):
         await record_async("run-tests", tests_router.run_tests(
             project_id=project.id, payload=schemas.RunTestsRequest(), db=db
         ))
@@ -86,7 +124,7 @@ async def execute_intents(
     snippet = (ctx.get("error_message") or "").strip()
     if not snippet and _wants(m, "diagnostique cette erreur", "diagnostique l'erreur", "stack trace", "exception:"):
         snippet = message.strip()
-    if snippet:
+    if snippet and not database_read_only:
         await record_async("diagnose", diagnostics_router.diagnose_error(
             project_id=project.id,
             payload=schemas.FreeDiagnoseRequest(
@@ -100,12 +138,19 @@ async def execute_intents(
     # 6. Memory lookup
     if full or _wants(m, "mémoire", "memoire", "déjà rencontré", "deja rencontre", "historique"):
         record("memory", lambda: [
-            {"description": e.description, "cause": e.cause, "solution": e.validated_solution or e.proposed_solution, "occurrences": e.occurrences, "language": e.language}
+            {
+                "description": e.description,
+                "cause": e.cause,
+                "solution": e.validated_solution if e.is_validated else e.proposed_solution,
+                "solution_status": "validated" if e.is_validated else "proposed",
+                "occurrences": e.occurrences,
+                "language": e.language,
+            }
             for e in find_similar_memories(db, project.id, message, limit=5)
         ])
 
     # 7. Quality report
-    if full or _wants(m, "rapport", "bilan", "synthèse", "synthese"):
+    if not database_read_only and (full or _wants(m, "rapport", "bilan", "synthèse", "synthese")):
         record("report", lambda: reports_router.create_report(project_id=project.id, db=db))
 
     return actions

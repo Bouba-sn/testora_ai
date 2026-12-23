@@ -39,22 +39,28 @@ def _migrate_anomaly_technology():
 _migrate_anomaly_technology()
 
 
-def _backfill_autonomous_memory():
-    """Existing memory solutions become auto-validated in autonomous mode."""
+def _correct_unverified_memory():
+    """Undo legacy auto-validation for suggestions without an explicit validation event."""
     db = SessionLocal()
     try:
-        entries = db.query(models.MemoryEntry).filter(models.MemoryEntry.is_validated == False).all()
+        entries = db.query(models.MemoryEntry).filter(models.MemoryEntry.is_validated == True).all()
         for e in entries:
-            if e.proposed_solution:
-                e.validated_solution = e.proposed_solution
-                e.is_validated = True
+            history = list(e.history or [])
+            if any(item.get("event") == "validated" for item in history if isinstance(item, dict)):
+                continue
+            if e.validated_solution and not e.proposed_solution:
+                e.proposed_solution = e.validated_solution
+            e.validated_solution = ""
+            e.is_validated = False
+            history.append({"event": "validation_corrected", "reason": "suggestion_not_verified"})
+            e.history = history[-50:]
         if entries:
             db.commit()
     finally:
         db.close()
 
 
-_backfill_autonomous_memory()
+_correct_unverified_memory()
 
 app = FastAPI(title="TESTORA API", version="0.1.0", description="Agent IA d'assurance qualité logicielle autonome")
 
@@ -85,7 +91,7 @@ def health():
         "status": "ok",
         "name": "TESTORA",
         "mode": "autonomous",
-        "llm": {"provider": llm.provider, "enabled": llm.enabled},
+        "llm": llm.status(),
     }
 
 

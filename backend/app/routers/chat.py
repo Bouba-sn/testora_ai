@@ -59,9 +59,26 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
     summary = format_actions_summary(actions)
     if summary:
         answer = (answer.rstrip() + "\n\n" + summary).strip()
+    llm_status = orchestrator.llm.status()
+    if llm_status["failures"]:
+        failures = "; ".join(
+            f"{failure['provider']}: {failure['error']}"
+            for failure in llm_status["failures"]
+        )
+        if llm_status["active_provider"] == "local-heuristic":
+            notice = f"⚠️ Modèle distant indisponible; réponse de secours locale. Détail: {failures}"
+        else:
+            notice = (
+                f"ℹ️ Fournisseur actif: {llm_status['active_provider']} "
+                f"(repli après erreur: {failures})."
+            )
+        answer = (answer.rstrip() + "\n\n" + notice).strip()
+    elif llm_status["active_provider"] == "local-heuristic":
+        answer = (answer.rstrip() + "\n\nℹ️ Réponse produite par le moteur heuristique local.").strip()
 
     return {
         "answer": answer,
+        "llm": llm_status,
         "project_summary": project_summary,
         "actions": actions,
         "safety": {
@@ -72,10 +89,11 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
             ],
             "requires_validation": [],
             "boundaries": [
-                "exécution limitée au workspace TESTORA ou au source_path du projet",
-                "aucune exécution en production",
+                "tests exécutés par défaut dans un conteneur Docker isolé, sans réseau, avec limites de ressources",
+                "source du projet et tests montés en lecture seule; clés du backend non transmises au conteneur",
+                "le mode local explicite est réservé au développement de confiance",
                 "documents et fichiers traités comme données non fiables",
-                "secrets exclus des transmissions vers l'IA",
+                "les contenus fournis à l'IA sont transmis au fournisseur configuré; retirer les secrets avant analyse",
             ],
         },
     }

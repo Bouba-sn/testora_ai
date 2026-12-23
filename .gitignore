@@ -8,6 +8,7 @@ testora.db
 workspace/
 node_modules/
 .next/
+.next-dev/
 dist/
 out/
 *.vsix

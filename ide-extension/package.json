@@ -28,6 +28,8 @@
   ],
   "activationEvents": [
     "onCommand:testora.openPanel",
+    "onCommand:testora.startBackend",
+    "onCommand:testora.stopBackend",
     "onCommand:testora.autonomous",
     "onCommand:testora.analyzeFile",
     "onCommand:testora.analyzeProject",
@@ -37,6 +39,7 @@
     "onCommand:testora.showMemory",
     "onCommand:testora.report",
     "onCommand:testora.sync",
+    "onStartupFinished",
     "onUri"
   ],
   "main": "./dist/extension.js",
@@ -45,6 +48,14 @@
       {
         "command": "testora.openPanel",
         "title": "TESTORA: Ouvrir l'assistant"
+      },
+      {
+        "command": "testora.startBackend",
+        "title": "TESTORA: Démarrer le backend local"
+      },
+      {
+        "command": "testora.stopBackend",
+        "title": "TESTORA: Arrêter le backend local"
       },
       {
         "command": "testora.autonomous",
@@ -86,6 +97,21 @@
     "configuration": {
       "title": "TESTORA",
       "properties": {
+        "testora.backendPath": {
+          "type": "string",
+          "default": "",
+          "description": "Chemin vers le dossier du backend TESTORA contenant app/main.py (vide pour la détection automatique)"
+        },
+        "testora.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Exécutable Python à utiliser si le backend n'a pas d'environnement .venv (par défaut py sur Windows, python3 ailleurs)"
+        },
+        "testora.autoStartBackend": {
+          "type": "boolean",
+          "default": false,
+          "description": "Démarrer automatiquement le backend local détecté à l'activation de TESTORA"
+        },
         "testora.apiUrl": {
           "type": "string",
           "default": "http://127.0.0.1:8000",

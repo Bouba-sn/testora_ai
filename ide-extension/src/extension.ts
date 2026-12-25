@@ -1,4 +1,7 @@
 import * as vscode from "vscode";
+import { spawn, type ChildProcess } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
 
 type DiagnosticIssue = { severity: string; kind: string; message: string; line: number; column?: number; suggestion?: string };
 let extensionContext: vscode.ExtensionContext | undefined;
@@ -8,7 +11,67 @@ function getConfig() {
   return {
     apiUrl: (cfg.get<string>("apiUrl") || "http://127.0.0.1:8000").replace(/\/$/, ""),
     projectId: cfg.get<number>("projectId") || 0,
+    backendPath: cfg.get<string>("backendPath") || "",
+    pythonPath: cfg.get<string>("pythonPath") || (process.platform === "win32" ? "py" : "python3"),
+    autoStartBackend: cfg.get<boolean>("autoStartBackend") || false,
   };
+}
+
+function getLocalApiEndpoint(apiUrl: string): { hostname: string; port: number } {
+  const url = new URL(apiUrl);
+  if (url.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) || (url.pathname !== "" && url.pathname !== "/")) {
+    throw new Error("Le démarrage automatique nécessite une URL locale sans chemin, par exemple http://127.0.0.1:8000.");
+  }
+  return { hostname: url.hostname.replace(/^\[|\]$/g, ""), port: Number(url.port) || 80 };
+}
+
+function isConnectionUnavailable(error: unknown): boolean {
+  if (error instanceof Error && error.name === "AbortError") return true;
+  if (!(error instanceof TypeError)) return false;
+  const cause = (error as Error & { cause?: unknown }).cause;
+  if (!cause || typeof cause !== "object" || !("code" in cause)) return false;
+  return cause.code === "ECONNREFUSED" || cause.code === "ECONNRESET";
+}
+
+async function isLocalBackendHealthy(apiUrl: string): Promise<boolean> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1500);
+  try {
+    const response = await fetch(`${apiUrl}/health`, { signal: controller.signal });
+    if (!response.ok) throw new Error(`Le backend local répond avec HTTP ${response.status}.`);
+    return true;
+  } catch (error) {
+    if (isConnectionUnavailable(error)) return false;
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function resolveBackendPath(configuredPath: string, extensionPath: string): string {
+  const workspaceRoots = vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) || [];
+  const candidates = configuredPath
+    ? [path.resolve(workspaceRoots[0] || extensionPath, configuredPath)]
+    : [
+        ...workspaceRoots.map((folder) => path.join(folder, "backend")),
+        ...workspaceRoots.filter((folder) => path.basename(folder).toLowerCase() === "backend"),
+        path.resolve(extensionPath, "..", "backend"),
+      ];
+  const backendPath = candidates.find((candidate) => fs.existsSync(path.join(candidate, "app", "main.py")));
+  if (!backendPath) {
+    throw new Error("Backend TESTORA introuvable. Définissez testora.backendPath vers le dossier contenant app/main.py.");
+  }
+  return backendPath;
+}
+
+function getPythonCommand(backendPath: string, pythonPath: string): { command: string; args: string[] } {
+  const virtualEnvPython = process.platform === "win32"
+    ? path.join(backendPath, ".venv", "Scripts", "python.exe")
+    : path.join(backendPath, ".venv", "bin", "python");
+  if (fs.existsSync(virtualEnvPython)) return { command: virtualEnvPython, args: [] };
+  return path.basename(pythonPath).toLowerCase().replace(/\.exe$/, "") === "py"
+    ? { command: pythonPath, args: ["-3"] }
+    : { command: pythonPath, args: [] };
 }
 
 async function api(path: string, init?: { method?: string; body?: any }) {
@@ -59,6 +122,111 @@ export function activate(context: vscode.ExtensionContext) {
 
   const output = vscode.window.createOutputChannel("TESTORA");
   context.subscriptions.push(output);
+
+  let backendProcess: ChildProcess | undefined;
+  let backendStarting = false;
+
+  async function startLocalBackend(showSuccess: boolean): Promise<void> {
+    if (backendStarting) throw new Error("Le démarrage du backend TESTORA est déjà en cours.");
+    backendStarting = true;
+    try {
+      const { apiUrl, backendPath: configuredPath, pythonPath } = getConfig();
+      getLocalApiEndpoint(apiUrl);
+      if (await isLocalBackendHealthy(apiUrl)) {
+        if (showSuccess) vscode.window.showInformationMessage("TESTORA: le backend local est déjà démarré.");
+        return;
+      }
+      if (backendProcess) throw new Error("Le démarrage du backend TESTORA est déjà en cours.");
+
+      const backendPath = resolveBackendPath(configuredPath, context.extensionPath);
+      const { hostname, port } = getLocalApiEndpoint(apiUrl);
+      const { command, args } = getPythonCommand(backendPath, pythonPath);
+      output.appendLine(`Démarrage du backend local dans ${backendPath}`);
+      const child = spawn(command, [...args, "-m", "uvicorn", "app.main:app", "--host", hostname, "--port", String(port)], {
+        cwd: backendPath,
+        env: { ...process.env, PYTHONUNBUFFERED: "1" },
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+      backendProcess = child;
+      let spawnError: Error | undefined;
+      child.stdout?.on("data", (data: Buffer) => output.append(data.toString()));
+      child.stderr?.on("data", (data: Buffer) => output.append(data.toString()));
+      child.on("error", (error) => {
+        spawnError = error;
+        output.appendLine(`Erreur de démarrage du backend : ${error.message}`);
+      });
+      child.on("exit", (code, signal) => {
+        output.appendLine(`Backend local arrêté (code ${code ?? "inconnu"}, signal ${signal ?? "aucun"}).`);
+        if (backendProcess === child) backendProcess = undefined;
+      });
+
+      try {
+        const deadline = Date.now() + 30000;
+        while (Date.now() < deadline) {
+          if (spawnError) throw spawnError;
+          if (child.exitCode !== null || child.signalCode !== null) {
+            throw new Error("Le processus backend s'est arrêté avant de devenir disponible. Consultez la sortie TESTORA.");
+          }
+          if (await isLocalBackendHealthy(apiUrl)) {
+            output.appendLine(`Backend local disponible sur ${apiUrl}`);
+            if (showSuccess) vscode.window.showInformationMessage("TESTORA: backend local démarré.");
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+        throw new Error("Le backend n'a pas répondu après 30 secondes. Vérifiez les dépendances Python et la sortie TESTORA.");
+      } catch (error) {
+        if (backendProcess === child) backendProcess = undefined;
+        child.kill();
+        throw error;
+      }
+    } finally {
+      backendStarting = false;
+    }
+  }
+
+  function stopLocalBackend(showSuccess: boolean): void {
+    if (backendStarting) throw new Error("Attendez la fin du démarrage du backend avant de l'arrêter.");
+    if (!backendProcess) {
+      if (showSuccess) vscode.window.showInformationMessage("TESTORA: aucun backend local géré par l'extension n'est démarré.");
+      return;
+    }
+    const child = backendProcess;
+    backendProcess = undefined;
+    if (!child.kill()) throw new Error("Impossible d'arrêter le processus backend TESTORA.");
+    output.appendLine("Arrêt du backend local demandé.");
+    if (showSuccess) vscode.window.showInformationMessage("TESTORA: arrêt du backend local demandé.");
+  }
+
+  context.subscriptions.push(new vscode.Disposable(() => {
+    if (backendProcess) {
+      backendProcess.kill();
+      backendProcess = undefined;
+    }
+  }));
+
+  context.subscriptions.push(vscode.commands.registerCommand("testora.startBackend", async () => {
+    try {
+      await startLocalBackend(true);
+    } catch (error) {
+      vscode.window.showErrorMessage(`TESTORA: démarrage du backend impossible. ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }));
+
+  context.subscriptions.push(vscode.commands.registerCommand("testora.stopBackend", () => {
+    try {
+      stopLocalBackend(true);
+    } catch (error) {
+      vscode.window.showErrorMessage(`TESTORA: arrêt du backend impossible. ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }));
+
+  if (getConfig().autoStartBackend) {
+    void startLocalBackend(false).catch((error) => {
+      vscode.window.showErrorMessage(`TESTORA: démarrage automatique du backend impossible. ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
 
   let panel: vscode.WebviewPanel | undefined;
 

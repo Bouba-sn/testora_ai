@@ -98,6 +98,7 @@ npm run compile
 npm run package
 ```
 Installez `testora-ide-0.1.0.vsix` via `code --install-extension testora-ide-0.1.0.vsix` ou « Extensions: Install from VSIX... ». Configurez `testora.apiUrl` sur `http://127.0.0.1:8000` et `testora.projectId` sur l'ID du projet. Les clés API restent exclusivement dans `backend/.env`.
+La palette de commandes permet aussi de démarrer/arrêter le backend local (`TESTORA: Démarrer le backend local` / `TESTORA: Arrêter le backend local`). Pour le lancement automatique, configurez `testora.backendPath` vers le dossier `backend` et activez `testora.autoStartBackend`.
 
 ### 4) Local Bridge (optionnel pour exécution locale depuis IDE)
 ```bash

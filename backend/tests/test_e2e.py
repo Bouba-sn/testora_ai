@@ -17,8 +17,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.main import app  # noqa: E402
 from app import models  # noqa: E402
 from app.db import Base, SessionLocal, engine  # noqa: E402
+from app.services.auth import get_current_user  # noqa: E402
 
 Base.metadata.create_all(bind=engine)
+app.dependency_overrides[get_current_user] = lambda: models.User(
+    id=1, email="legacy-tests@testora.local", email_verified=True
+)
 client = TestClient(app)
 
 

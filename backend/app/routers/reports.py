@@ -5,8 +5,13 @@ from datetime import datetime, timezone
 
 from ..db import get_db
 from .. import models, schemas
+from ..services.auth import require_project_access
 
-router = APIRouter(prefix="/projects/{project_id}", tags=["reports"])
+router = APIRouter(
+    prefix="/projects/{project_id}",
+    tags=["reports"],
+    dependencies=[Depends(require_project_access)],
+)
 
 
 def _build_report_details(db: Session, project_id: int, as_of: datetime) -> dict:
@@ -111,10 +116,13 @@ def _build_report(db: Session, project: models.Project) -> dict:
     tests = db.query(models.TestCase).filter(models.TestCase.project_id == project.id).all()
     runs = db.query(models.TestRun).filter(models.TestRun.project_id == project.id).all()
     anomalies = db.query(models.Anomaly).filter(models.Anomaly.project_id == project.id).all()
+    from .tests import compute_requirement_coverage
+
+    cov = compute_requirement_coverage(reqs, tests)
     covered_req_ids = sorted({t.requirement_req_id for t in tests if t.requirement_req_id})
-    req_total = len(reqs)
-    req_covered = len([r for r in reqs if r.req_id in covered_req_ids])
-    coverage_pct = round((req_covered / req_total * 100), 1) if req_total else 0.0
+    req_total = cov["total"]
+    req_covered = cov["linked"]
+    coverage_pct = cov["verified_coverage_percent"]
 
     by_severity = {}
     for a in anomalies:
@@ -128,9 +136,15 @@ def _build_report(db: Session, project: models.Project) -> dict:
         "requirements": {
             "total": req_total,
             "covered_by_tests": req_covered,
+            "verified": cov["verified"],
+            "failed": cov["failed"],
+            "unverified": cov["unverified"],
+            "verified_ids": cov["verified_ids"],
+            "failed_ids": cov["failed_ids"],
+            "unverified_ids": cov["unverified_ids"],
             "coverage_percent": coverage_pct,
             "covered_req_ids": covered_req_ids,
-            "note": "Couverture calculée sur les exigences liées à des tests (pas une couverture de code).",
+            "note": "Couverture calculée sur les exigences réellement vérifiées par un test réussi (3 états : vérifiée, en échec, non vérifiée).",
         },
         "tests": {
             "total": len(tests),

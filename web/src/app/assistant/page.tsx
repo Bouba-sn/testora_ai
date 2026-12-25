@@ -6,7 +6,8 @@ import { useApp } from "../../components/AppShell";
 import { Icon } from "../../components/Icons";
 import { Alert, Badge, PageHeader, Spinner } from "../../components/UI";
 
-type Msg = { role: "user" | "agent"; text: string };
+type AgentStep = { step: number; thought?: string; tool: string; observation?: string };
+type Msg = { role: "user" | "agent"; text: string; trace?: AgentStep[]; llmStatus?: string };
 
 const suggestions = [
   "Exécute un cycle complet sur ce projet.",
@@ -62,7 +63,15 @@ export default function AssistantPage() {
       });
       setHistoryByProject((prev) => ({
         ...prev,
-        [targetKey]: [...(prev[targetKey] || []), { role: "agent", text: r.answer }],
+        [targetKey]: [
+          ...(prev[targetKey] || []),
+          {
+            role: "agent",
+            text: r.answer,
+            trace: Array.isArray(r.agent_trace) ? r.agent_trace : [],
+            llmStatus: r.llm?.provider_status,
+          },
+        ],
       }));
     } catch (e: any) {
       setErr(String(e.message || e));
@@ -127,8 +136,24 @@ export default function AssistantPage() {
             ) : (
               messages.map((m, i) => (
                 <div key={i} className={`msg ${m.role}`}>
-                  <div className="msg-meta">{m.role === "user" ? "Vous" : "TESTORA"}</div>
+                  <div className="msg-meta">
+                    {m.role === "user" ? "Vous" : m.llmStatus === "degraded" ? "TESTORA · mode local" : "TESTORA"}
+                  </div>
                   <div style={{ whiteSpace: "pre-wrap" }}>{m.text}</div>
+                  {m.trace && m.trace.length > 0 && (
+                    <details className="json-details" style={{ marginTop: 10 }}>
+                      <summary>Journal de l&apos;agent ({m.trace.length} étape{m.trace.length > 1 ? "s" : ""})</summary>
+                      <div className="stack" style={{ gap: 6, marginTop: 8 }}>
+                        {m.trace.map((st, idx) => (
+                          <div key={idx} className="small" style={{ padding: "7px 10px", borderRadius: 8, background: "rgba(0,0,0,0.28)", border: "1px solid var(--border)" }}>
+                            <b>{st.step}. {st.tool}</b>
+                            {st.thought && <div className="muted">{st.thought}</div>}
+                            {st.observation && <div style={{ color: "var(--mint-bright)", marginTop: 2 }}>{st.observation}</div>}
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
                 </div>
               ))
             )}

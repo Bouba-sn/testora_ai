@@ -10,6 +10,10 @@ type Summary = {
   counts: {
     requirements: number;
     requirements_covered: number;
+    requirements_verified?: number;
+    requirements_failed?: number;
+    requirements_unverified?: number;
+    verified_coverage_percent?: number;
     tests: number;
     runs: number;
     anomalies_open: number;
@@ -102,8 +106,10 @@ export default function Dashboard() {
 
   const c = summary?.counts;
   const reqTotal = c?.requirements ?? 0;
-  const reqCovered = c?.requirements_covered ?? 0;
-  const coverage = reqTotal ? Math.round((reqCovered / reqTotal) * 100) : 0;
+  const reqVerified = c?.requirements_verified ?? 0;
+  const reqFailed = c?.requirements_failed ?? 0;
+  const reqUnverified = c?.requirements_unverified ?? Math.max(0, reqTotal - reqVerified - reqFailed);
+  const coverage = Math.round(c?.verified_coverage_percent ?? (reqTotal ? (reqVerified / reqTotal) * 100 : 0));
 
   const testStats = useMemo(() => {
     const passed = tests.filter((t) => t.status === "passed").length;
@@ -198,44 +204,10 @@ export default function Dashboard() {
             <Icon.upload size={14} />
             Importer un projet
           </Link>
-          <Link href="/tests" className="ax-btn-mint">
-            <Icon.play size={14} />
-            Lancer les tests
-          </Link>
         </div>
       </header>
 
       {err && <Alert kind="error">Impossible de charger les données : {err}</Alert>}
-
-      {/* ONBOARDING (no project yet) */}
-      {!selectedProject && !err && (
-        <section className="ax-onboard">
-          <Link href="/projects" className="ax-onboard-card">
-            <span className="ax-onboard-num">01</span>
-            <div>
-              <b>Importer un projet</b>
-              <span>Déposez votre archive .zip en quelques secondes.</span>
-            </div>
-            <span className="ax-onboard-arr">→</span>
-          </Link>
-          <Link href="/requirements" className="ax-onboard-card">
-            <span className="ax-onboard-num">02</span>
-            <div>
-              <b>Analyser &amp; tester</b>
-              <span>Exigences structurées et exécution des scénarios.</span>
-            </div>
-            <span className="ax-onboard-arr">→</span>
-          </Link>
-          <Link href="/reports" className="ax-onboard-card">
-            <span className="ax-onboard-num">03</span>
-            <div>
-              <b>Consulter les revues</b>
-              <span>Chaque revue ouvre son rapport détaillé complet.</span>
-            </div>
-            <span className="ax-onboard-arr">→</span>
-          </Link>
-        </section>
-      )}
 
       {/* 6 CLICKABLE KPI STRIP — White / Mint / Charcoal rhythm */}
       <section className="ax-kpi-strip">
@@ -254,19 +226,19 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="ax-kpi-sub">
-            {reqTotal > 0 ? `${Math.max(0, reqTotal - reqCovered)} à couvrir` : "Ouvrir l'analyse"}
+            {reqTotal > 0 ? `${reqUnverified} non vérifiée${reqUnverified > 1 ? "s" : ""}` : "Ouvrir l'analyse"}
           </div>
         </Link>
 
         {/* 2. Exigences couvertes (Signature Solid Mint Card) */}
         <Link href="/requirements" className="ax-kpi is-mint">
           <div className="ax-kpi-top">
-            <span className="ax-kpi-label">Exigences couvertes</span>
+            <span className="ax-kpi-label">Exigences vérifiées</span>
             <span className="ax-kpi-go">→</span>
           </div>
           <div className="ax-kpi-mid">
             <div className="ax-kpi-value">
-              {reqCovered}
+              {reqVerified}
               <small>/{reqTotal}</small>
             </div>
             <div className="ax-dot-matrix" aria-hidden="true">
@@ -275,7 +247,9 @@ export default function Dashboard() {
               ))}
             </div>
           </div>
-          <div className="ax-kpi-sub">{coverage}% liées à des tests</div>
+          <div className="ax-kpi-sub">
+            {coverage}% vérifiées · {reqFailed} échec · {reqUnverified} att.
+          </div>
         </Link>
 
         {/* 3. Scénarios générés */}
@@ -660,6 +634,16 @@ export default function Dashboard() {
           </div>
         </div>
       </section>
+
+      {/* Floating TESTORA Assistant button */}
+      <Link
+        href="/assistant"
+        className="ax-fab-assistant"
+        aria-label="Ouvrir l'assistant TESTORA"
+        title="Assistant TESTORA"
+      >
+        <Icon.chat size={22} />
+      </Link>
     </div>
   );
 }

@@ -271,9 +271,22 @@ def _run_pytest_docker(target_path: str, project_root: str, timeout_s: int) -> D
                     host_report,
                     execution_mode="docker",
                 )
-            elif exit_code == 125:
+            elif exit_code == 125 or (
+                not (copied and copied.returncode == 0 and host_report.is_file())
+                and any(tok in (stderr + stdout).lower() for tok in (
+                    "dockerdesktoplinuxengine",
+                    "cannot connect to the docker daemon",
+                    "failed to connect to the docker api",
+                    "is the docker daemon running",
+                ))
+            ):
                 message = stderr.strip() or stdout.strip() or "Docker n'a pas pu démarrer le conteneur de test."
-                result = _runner_error(target_path, message[-4000:], "docker")
+                result = _runner_error(
+                    target_path,
+                    "Docker est arrêté ou inaccessible. Démarrez Docker Desktop (ou définissez explicitement TESTORA_RUNNER_MODE=local pour le développement local). Détail : "
+                    + message[-2000:],
+                    "docker",
+                )
             else:
                 if copy_error:
                     stderr = (stderr + "\n" + copy_error).strip()
@@ -321,6 +334,7 @@ def _parse_pytest_result(
     execution_mode: str = "local",
 ) -> Dict[str, Any]:
     failures: List[Dict[str, Any]] = []
+    test_outcomes: Dict[str, str] = {}
     summary = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0, "total": 0}
     if report_path and report_path.is_file():
         try:
@@ -334,7 +348,10 @@ def _parse_pytest_result(
                 "total": int(stats.get("total", 0) or 0),
             }
             for test in data.get("tests", []):
-                outcome = test.get("outcome")
+                outcome = str(test.get("outcome") or "").lower()
+                nodeid = str(test.get("nodeid") or "")
+                if nodeid:
+                    test_outcomes[nodeid] = outcome
                 if outcome not in ("failed", "error"):
                     continue
                 call = test.get("call", {}) or {}
@@ -410,6 +427,7 @@ def _parse_pytest_result(
         "stderr": stderr[-15000:],
         "summary": summary,
         "failures": failures,
+        "test_outcomes": test_outcomes,
     }
 
 
@@ -425,6 +443,7 @@ def _run_pytest_local(target_path: str, cwd: str = None, timeout_s: int = 120) -
             "stderr": f"Cible de test introuvable: {target_path}",
             "summary": {"passed": 0, "failed": 0, "errors": 1, "skipped": 0, "total": 0},
             "failures": [{"test_name": "collection", "message": f"Cible introuvable: {target_path}", "file_path": str(target), "line": None}],
+            "test_outcomes": {},
         }
 
     report_path = Path(tempfile.gettempdir()) / f"testora-report-{uuid.uuid4().hex}.json"
@@ -433,6 +452,9 @@ def _run_pytest_local(target_path: str, cwd: str = None, timeout_s: int = 120) -
     runtime_env = {"path", "systemroot", "windir", "temp", "tmp", "pathext"}
     env = {key: value for key, value in os.environ.items() if key.lower() in runtime_env}
     env["PYTHONUTF8"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if cwd:
+        env["PYTHONPATH"] = str(Path(cwd).resolve())
     try:
         proc = subprocess.run(cmd, cwd=cwd or str(target.parent), capture_output=True, text=True, timeout=timeout_s, env=env)
         stdout, stderr, code = proc.stdout, proc.stderr, proc.returncode
@@ -465,6 +487,7 @@ def _run_pytest_local(target_path: str, cwd: str = None, timeout_s: int = 120) -
         }
 
     failures: List[Dict[str, Any]] = []
+    test_outcomes: Dict[str, str] = {}
     summary = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0, "total": 0}
     if used_json:
         try:
@@ -478,7 +501,10 @@ def _run_pytest_local(target_path: str, cwd: str = None, timeout_s: int = 120) -
                 "total": int(s.get("total", 0) or 0),
             }
             for t in data.get("tests", []):
-                outcome = t.get("outcome")
+                outcome = str(t.get("outcome") or "").lower()
+                nodeid = str(t.get("nodeid") or "")
+                if nodeid:
+                    test_outcomes[nodeid] = outcome
                 if outcome in ("failed", "error"):
                     call = t.get("call", {}) or {}
                     crash = call.get("crash", {}) or {}
@@ -559,4 +585,5 @@ def _run_pytest_local(target_path: str, cwd: str = None, timeout_s: int = 120) -
         "stderr": stderr[-15000:],
         "summary": summary,
         "failures": failures,
+        "test_outcomes": test_outcomes,
     }

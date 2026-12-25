@@ -3,18 +3,23 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from .. import models, schemas
 from ..services.llm import AIOrchestrator
-from ..services.autonomous import execute_intents, format_actions_summary
+from ..services.autonomous import execute_intents, format_actions_summary, run_agent_loop
+from ..services.auth import get_current_user
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
 @router.post("")
-async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
+async def chat(
+    payload: schemas.ChatRequest,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     project = None
     project_summary = None
     if payload.project_id:
         p = db.get(models.Project, payload.project_id)
-        if not p:
+        if not p or p.owner_id != user.id:
             raise HTTPException(404, "Projet introuvable")
         project = p
         reqs = db.query(models.Requirement).filter(models.Requirement.project_id == p.id).all()
@@ -37,9 +42,17 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
 
     orchestrator = AIOrchestrator()
     actions = []
+    agent_trace = []
+    loop_answer = None
     if project and payload.auto_execute:
-        # Autonomous execution: no interactive validation steps.
-        actions = await execute_intents(db, project, payload.message, payload.context)
+        # Prefer the real LLM tool-calling loop when an AI provider is configured;
+        # fall back to the deterministic pipeline if the loop fails or no LLM exists.
+        if orchestrator.llm.enabled:
+            actions, agent_trace, loop_answer = await run_agent_loop(
+                db, project, payload.message, payload.context, llm=orchestrator.llm, max_steps=8
+            )
+        if not agent_trace:
+            actions = await execute_intents(db, project, payload.message, payload.context)
         # Refresh summary so the answer reflects what was just executed.
         reqs = db.query(models.Requirement).filter(models.Requirement.project_id == project.id).all()
         tests = db.query(models.TestCase).filter(models.TestCase.project_id == project.id).all()
@@ -55,7 +68,7 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
             "memory_entries": len(memories),
         })
 
-    answer = await orchestrator.chat(payload.message, project_summary)
+    answer = loop_answer or await orchestrator.chat(payload.message, project_summary)
     summary = format_actions_summary(actions)
     if summary:
         answer = (answer.rstrip() + "\n\n" + summary).strip()
@@ -81,6 +94,7 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
         "llm": llm_status,
         "project_summary": project_summary,
         "actions": actions,
+        "agent_trace": agent_trace,
         "safety": {
             "mode": "autonomous",
             "autonomous": [

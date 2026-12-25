@@ -5,12 +5,21 @@
   "version": "0.1.0",
   "publisher": "testora",
   "repository": "https://github.com/Bouba-sn/testora_ai",
+  "license": "MIT",
   "engines": {
     "vscode": "^1.85.0"
   },
   "files": [
     "dist/extension.js",
-    "README.md"
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "testora",
+    "testing",
+    "quality-assurance",
+    "ai",
+    "diagnostics"
   ],
   "categories": [
     "Testing",
@@ -27,7 +36,8 @@
     "onCommand:testora.diagnose",
     "onCommand:testora.showMemory",
     "onCommand:testora.report",
-    "onCommand:testora.sync"
+    "onCommand:testora.sync",
+    "onUri"
   ],
   "main": "./dist/extension.js",
   "contributes": {

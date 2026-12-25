@@ -20,11 +20,12 @@ async def analyze_spec_text(db: Session, project: models.Project, text: str) -> 
         title = (item.get("title") or "Exigence").strip()
         if not title or title.lower() in existing_titles:
             continue
+        clean_title = title if len(title) <= 200 else (title[:200].rsplit(" ", 1)[0].rstrip(" ,;:-'") + "…")
         req = models.Requirement(
             project_id=project.id,
             req_id=f"REQ-{next_n:03d}",
             type=(item.get("type") or "functional").strip().lower(),
-            title=title[:120],
+            title=clean_title,
             description=(item.get("description") or title).strip(),
             priority=(item.get("priority") or "medium").strip().lower(),
             status="identified",

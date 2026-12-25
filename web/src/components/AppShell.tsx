@@ -3,9 +3,11 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Icon, IconName } from "./Icons";
-import { API_BASE } from "../lib/api";
+import AuthScreen from "./AuthScreen";
+import { api, clearAuthToken, getAuthToken } from "../lib/api";
 
 type Project = { id: number; name: string; description: string; source_path: string; created_at: string };
+type AuthUser = { id: number; email: string; email_verified: boolean };
 type Ctx = {
   projects: Project[];
   reloadProjects: () => Promise<void>;
@@ -66,30 +68,76 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [projectId, setProjectIdState] = useState<number | "">("");
   const [online, setOnline] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [logoutError, setLogoutError] = useState("");
 
   const reloadProjects = useCallback(async () => {
     try {
-      const r = await fetch(`${API_BASE}/projects`, { cache: "no-store" });
-      if (!r.ok) throw new Error();
-      const data: Project[] = await r.json();
+      const data = await api<Project[]>("/projects");
       setProjects(data);
       setOnline(true);
-      setProjectIdState((cur) => {
-        if (cur && data.some((p) => p.id === cur)) return cur;
-        const saved = typeof window !== "undefined" ? Number(window.localStorage.getItem("testora.projectId")) : 0;
-        if (saved && data.some((p) => p.id === saved)) return saved;
-        return data[0]?.id ?? "";
-      });
+      const saved = typeof window !== "undefined" ? Number(window.localStorage.getItem("testora.projectId")) : 0;
+      const nextProjectId = saved && data.some((p) => p.id === saved) ? saved : data[0]?.id ?? "";
+      setProjectIdState(nextProjectId);
+      if (typeof window !== "undefined") {
+        if (nextProjectId) window.localStorage.setItem("testora.projectId", String(nextProjectId));
+        else window.localStorage.removeItem("testora.projectId");
+      }
     } catch {
       setOnline(false);
     }
   }, []);
 
-  useEffect(() => { reloadProjects(); }, [reloadProjects]);
   useEffect(() => {
-    const id = window.localStorage.getItem("testora.projectId");
-    if (id && Number(id)) setProjectIdState(Number(id));
+    if (pathname?.startsWith("/auth/")) {
+      setAuthLoading(false);
+      return;
+    }
+    if (!getAuthToken()) {
+      setAuthUser(null);
+      setAuthLoading(false);
+      return;
+    }
+    let active = true;
+    api<AuthUser>("/auth/me").then((user) => {
+      if (active) setAuthUser(user);
+    }).catch(() => {
+      clearAuthToken();
+      if (active) setAuthUser(null);
+    }).finally(() => {
+      if (active) setAuthLoading(false);
+    });
+    return () => { active = false; };
+  }, [pathname]);
+
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      setAuthUser(null);
+      setProjects([]);
+      setProjectIdState("");
+      window.localStorage.removeItem("testora.projectId");
+    };
+    window.addEventListener("testora:unauthorized", handleUnauthorized);
+    return () => window.removeEventListener("testora:unauthorized", handleUnauthorized);
   }, []);
+
+  useEffect(() => {
+    if (authUser) void reloadProjects();
+  }, [authUser, reloadProjects]);
+
+  const logout = async () => {
+    setLogoutError("");
+    try {
+      await api("/auth/logout", { method: "POST" });
+      clearAuthToken();
+      setAuthUser(null);
+      setProjects([]);
+      setProjectId("");
+    } catch (error) {
+      setLogoutError(error instanceof Error ? error.message : String(error));
+    }
+  };
   const setProjectId = (id: number | "") => {
     setProjectIdState(id);
     if (typeof window !== "undefined") {
@@ -98,6 +146,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     }
   };
   const selectedProject = projects.find((p) => p.id === projectId);
+
+  if (pathname?.startsWith("/auth/")) {
+    return <AuthScreen onAuthenticated={setAuthUser} />;
+  }
+  if (authLoading) {
+    return <main className="auth-screen"><p className="auth-message">Vérification de la session…</p></main>;
+  }
+  if (!authUser) return <AuthScreen onAuthenticated={setAuthUser} />;
 
   return (
     <AppCtx.Provider value={{ projects, reloadProjects, projectId, setProjectId, selectedProject, online }}>
@@ -153,8 +209,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </div>
             <div className="topbar-right">
               {selectedProject && <span className="project-chip"><Icon.folder size={13} /> {selectedProject.name}</span>}
+              <span className="auth-user">{authUser.email}</span>
+              <button className="auth-logout" onClick={logout}>Déconnexion</button>
             </div>
           </header>
+          {logoutError && <div className="auth-inline-error" role="alert">{logoutError}</div>}
           <main className="content">{children}</main>
         </div>
       </div>

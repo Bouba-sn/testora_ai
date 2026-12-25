@@ -3,8 +3,13 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from .. import models, schemas
 from ..services.analyst import analyze_spec_text
+from ..services.auth import require_project_access
 
-router = APIRouter(prefix="/projects/{project_id}", tags=["analyst"])
+router = APIRouter(
+    prefix="/projects/{project_id}",
+    tags=["analyst"],
+    dependencies=[Depends(require_project_access)],
+)
 MAX_SPEC_UPLOAD_BYTES = 10 * 1024 * 1024
 
 @router.get("/requirements", response_model=list[schemas.RequirementOut])

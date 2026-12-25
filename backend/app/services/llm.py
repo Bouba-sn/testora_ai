@@ -25,6 +25,15 @@ def detect_technology(message: str, context: str = "") -> str:
     return "multi-technologie"
 
 
+def _clean_title(text: str, limit: int = 160) -> str:
+    """Return a clean requirement title without cutting mid-word."""
+    t = " ".join((text or "").split())
+    if len(t) <= limit:
+        return t
+    cut = t[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-'")
+    return (cut or t[:limit]) + "…"
+
+
 class AIOrchestrator:
     """Central orchestrator (MVP): plan + tool selection + explainable results."""
 
@@ -33,17 +42,20 @@ class AIOrchestrator:
 
     async def analyze_spec(self, text: str) -> Dict[str, Any]:
         prompt = (
-            "Tu es TESTORA ANALYST. Analyse ce cahier des charges et retourne UNIQUEMENT un JSON valide "
+            "Tu es TESTORA ANALYST. Analyse ce cahier des charges et réponds EXCLUSIVEMENT en français. "
+            "Retourne UNIQUEMENT un JSON valide "
             "avec la forme: {\"requirements\":[{\"type\":\"functional|non-functional\",\"title\":\"...\","
             "\"description\":\"...\",\"priority\":\"high|medium|low\",\"ambiguities\":\"...\"}],"
             "\"missing_info\":[\"...\"]}. "
-            "Distingue exigences fonctionnelles/non fonctionnelles. Signale ambiguïtés/manques.\n\n"
+            "Distingue exigences fonctionnelles/non fonctionnelles. Signale ambiguïtés/manques en français.\n\n"
             f"CAHIER DES CHARGES:\n{text[:12000]}"
         )
         raw = await self.llm.generate(prompt)
         data = extract_json_block(raw)
         if isinstance(data, dict) and isinstance(data.get("requirements"), list):
             return {"source": self.llm.provider, "data": data}
+        if isinstance(data, list) and all(isinstance(item, dict) for item in data):
+            return {"source": self.llm.provider, "data": {"requirements": data, "missing_info": []}}
         # Deterministic fallback
         reqs: List[Dict[str, str]] = []
         lines = [l.strip("- *\t") for l in text.splitlines() if l.strip()]
@@ -54,7 +66,7 @@ class AIOrchestrator:
                 rtype = "non-functional" if re.search(r"\b(performance|sécurit|securit|disponibil|fiabil|rapid|compatibil|accessibil)\b", l, re.I) else "functional"
                 reqs.append({
                     "type": rtype,
-                    "title": l[:80],
+                    "title": _clean_title(l, limit=160),
                     "description": l,
                     "priority": "medium",
                     "ambiguities": "À préciser" if len(l.split()) < 5 else "",
@@ -76,13 +88,16 @@ class AIOrchestrator:
         prompt = (
             "Tu es TESTORA DIAGNOSTIC, un moteur agnostique de la technologie "
             "(Python, JavaScript/TypeScript, Java, PHP, C#, Go, Rust, C/C++, SQL, configuration, logs, CI, ...). "
-            "Analyse cette erreur provenant de tests, de logs ou d'une application. Réponds en JSON: "
+            "IMPORTANT : rédige `probable_cause` et `suggestion` EXCLUSIVEMENT EN FRANÇAIS, de manière simple, claire et compréhensible (ne réponds JAMAIS en anglais, sauf les noms de fichiers/fonctions/exceptions techniques). "
+            "Analyse cette erreur provenant de tests, de logs ou d'une application. Réponds en JSON valide : "
             "{\"error_type\":\"...\",\"probable_cause\":\"...\",\"suggestion\":\"...\",\"severity\":\"critical|high|medium|low|info\",\"confidence\":\"confirmed|probable|hypothesis\",\"technology\":\"...\"}. "
             "Ne présente jamais une hypothèse comme une certitude.\n"
             f"CONTEXTE:\n{context[:4000]}\nERREUR:\n{message[:4000]}"
         )
         raw = await self.llm.generate(prompt)
         data = extract_json_block(raw)
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            data = data[0]
         if isinstance(data, dict) and data.get("probable_cause"):
             data.setdefault("error_type", "Failure")
             data.setdefault("suggestion", "Vérifier le code concerné et ajouter un test de non-régression.")
@@ -176,6 +191,7 @@ class AIOrchestrator:
         )
         prompt = (
             "Tu es TESTORA Copilot, un agent IA autonome d'assurance qualité logicielle. "
+            "Réponds EXCLUSIVEMENT en français, de façon claire, concrète et honnête. "
             "Tu exécutes les actions demandées directement, sans demander de confirmation à l'utilisateur. "
             "Réponds de façon claire, concrète et honnête. Distingue faits confirmés, risques et hypothèses. "
             "Les actions restent limitées au workspace TESTORA ou au source_path du projet; ne contacte pas de services de production et ne modifie pas le code source. "

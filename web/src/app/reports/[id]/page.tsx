@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api } from "../../../lib/api";
@@ -33,14 +33,23 @@ export default function ReportDetailPage() {
   const reqs = content.requirements || {};
   const tests = content.tests || {};
   const execs = content.executions || {};
-  const lastRun = execs.last_run;
   const anoms = content.anomalies || {};
-  const bySeverity = anoms.by_severity || {};
-  const severityEntries = Object.entries(bySeverity) as [string, number][];
   const requirementDetails = content.requirement_details || [];
   const testCases = content.test_cases || [];
   const executionHistory = content.execution_history || [];
   const anomalyDetails = content.anomaly_details || [];
+
+  // Deduplicate repeated anomalies across runs inside the report
+  const groupedAnomalies = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const a of anomalyDetails) {
+      const key = `${(a.test_name || "").trim().toLowerCase()}||${(a.message || "").trim().toLowerCase()}`;
+      const existing = map.get(key);
+      if (existing) existing.occurrences += 1;
+      else map.set(key, { ...a, occurrences: 1 });
+    }
+    return Array.from(map.values());
+  }, [anomalyDetails]);
 
   const exportJson = () => {
     if (!report) return;
@@ -58,14 +67,14 @@ export default function ReportDetailPage() {
         title={title}
         subtitle={
           report
-            ? `${selectedProject?.name || content.project?.name || ""} • Générée le ${new Date(report.created_at).toLocaleString("fr-FR")}`
+            ? `${selectedProject?.name || content.project?.name || ""} • ${new Date(report.created_at).toLocaleString("fr-FR")}`
             : "Rapport détaillé"
         }
         actions={
           <>
             <Link href="/reports">
               <button className="secondary">
-                <Icon.layers size={15} /> Historique des revues
+                <Icon.layers size={15} /> Retour
               </button>
             </Link>
             <button onClick={exportJson} disabled={!report}>
@@ -89,10 +98,10 @@ export default function ReportDetailPage() {
 
       {report && (
         <div className="stack">
-          {/* Top KPI strip */}
+          {/* 1. Single clear KPI strip */}
           <div className="grid cards">
             <Card style={{ padding: 18 }}>
-              <div className="small muted">Couverture des exigences</div>
+              <div className="small muted">Couverture vérifiée</div>
               <div style={{ fontSize: 28, fontWeight: 800, marginTop: 4, color: "var(--green)" }}>
                 {reqs.coverage_percent ?? 0}%
               </div>
@@ -100,14 +109,14 @@ export default function ReportDetailPage() {
                 <Progress value={reqs.coverage_percent ?? 0} />
               </div>
               <div className="small muted" style={{ marginTop: 6 }}>
-                {reqs.covered_by_tests ?? 0} / {reqs.total ?? 0} couvertes
+                {reqs.verified ?? 0} vérifiées · {reqs.failed ?? 0} échec · {reqs.unverified ?? 0} att.
               </div>
             </Card>
             <Card style={{ padding: 18 }}>
-              <div className="small muted">Scénarios de tests</div>
+              <div className="small muted">Tests</div>
               <div style={{ fontSize: 28, fontWeight: 800, marginTop: 4 }}>{tests.total ?? 0}</div>
               <div className="small muted" style={{ marginTop: 8 }}>
-                {tests.passed ?? 0} réussis · {tests.failed ?? 0} échoués · {tests.not_run ?? 0} non exécutés
+                {tests.passed ?? 0} réussis · {tests.failed ?? 0} échoués · {tests.not_run ?? 0} en attente
               </div>
             </Card>
             <Card style={{ padding: 18 }}>
@@ -123,197 +132,51 @@ export default function ReportDetailPage() {
                 {anoms.open ?? 0}
               </div>
               <div className="small muted" style={{ marginTop: 8 }}>
-                {anoms.total ?? 0} anomalie(s) recensée(s) au total
+                {groupedAnomalies.length} unique(s)
               </div>
             </Card>
             <Card style={{ padding: 18 }}>
-              <div className="small muted">Campagnes exécutées</div>
+              <div className="small muted">Exécutions</div>
               <div style={{ fontSize: 28, fontWeight: 800, marginTop: 4 }}>{execs.total_runs ?? 0}</div>
-              <div className="small muted" style={{ marginTop: 8 }}>
-                {lastRun ? `Dernier run #${lastRun.id} (${lastRun.status})` : "Aucune exécution"}
-              </div>
             </Card>
           </div>
 
-          {/* Structured Detailed Content */}
-          <div className="grid split">
-            <Card title="Contenu détaillé de la revue" right={<Badge tone="info">{title}</Badge>}>
-              <div className="stack" style={{ gap: 16 }}>
-                <div className="report-summary-grid">
-                  <div className="report-kv">
-                    <span>Projet</span>
-                    <b>{content.project?.name || selectedProject?.name || "—"}</b>
-                  </div>
-                  <div className="report-kv">
-                    <span>Date du rapport</span>
-                    <b>{new Date(content.generated_at || report.created_at).toLocaleDateString("fr-FR")}</b>
-                  </div>
-                  <div className="report-kv">
-                    <span>Exigences identifiées</span>
-                    <b>{reqs.total ?? 0}</b>
-                  </div>
-                  <div className="report-kv">
-                    <span>Tests réussis</span>
-                    <b style={{ color: "var(--green)" }}>{tests.passed ?? 0} / {tests.total ?? 0}</b>
-                  </div>
-                </div>
-
-                {reqs.note && <div className="small muted">{reqs.note}</div>}
-
-                <div>
-                  <div className="small" style={{ fontWeight: 700, color: "var(--text-soft)", marginBottom: 8 }}>
-                    Dernière exécution enregistrée
-                  </div>
-                  {lastRun ? (
-                    <div
-                      style={{
-                        padding: 14,
-                        borderRadius: 13,
-                        background: "rgba(255,255,255,0.03)",
-                        border: "1px solid var(--border)",
-                      }}
-                    >
-                      <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-                        <b className="small">Run #{lastRun.id}</b>
-                        <Badge tone={statusTone(lastRun.status)}>{lastRun.status}</Badge>
-                      </div>
-                      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                        {Object.entries(lastRun.summary || {}).map(([k, v]) => (
-                          <Badge key={k} tone="neutral">
-                            {k} : {String(v)}
-                          </Badge>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="small muted">Aucune exécution associée à cette revue.</div>
-                  )}
-                </div>
-
-                <div>
-                  <div className="small" style={{ fontWeight: 700, color: "var(--text-soft)", marginBottom: 8 }}>
-                    Répartition des anomalies par gravité
-                  </div>
-                  {severityEntries.length > 0 ? (
-                    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                      {severityEntries.map(([sev, count]) => (
-                        <Badge key={sev} tone={statusTone(sev)}>
-                          {sev} : {count}
-                        </Badge>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="small muted">Aucune anomalie enregistrée.</div>
-                  )}
-                </div>
-
-                <details className="json-details">
-                  <summary>Afficher les données brutes (JSON)</summary>
-                  <pre style={{ marginTop: 10 }}>{JSON.stringify(content, null, 2)}</pre>
-                </details>
-              </div>
-            </Card>
-
-            <div className="stack">
-              <Card
-                title="Risques restants"
-                right={
-                  <Badge tone={content.risks_remaining?.length ? "warn" : "ok"}>
-                    {content.risks_remaining?.length ?? 0}
-                  </Badge>
-                }
-              >
-                {content.risks_remaining?.length ? (
-                  <div className="stack" style={{ gap: 8 }}>
-                    {content.risks_remaining.map((r: string, i: number) => (
-                      <div
-                        key={i}
-                        className="small"
-                        style={{
-                          lineHeight: 1.5,
-                          padding: "10px 12px",
-                          borderRadius: 10,
-                          background: "rgba(251,191,36,0.08)",
-                          border: "1px solid rgba(251,191,36,0.22)",
-                        }}
-                      >
-                        {r}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="small muted">Aucun risque critique ou élevé ouvert.</div>
-                )}
-              </Card>
-
-              <Card title="Traçabilité exigences ↔ tests">
-                {(content.traceability || []).length === 0 ? (
-                  <div className="small muted">Aucune exigence liée à ce rapport.</div>
-                ) : (
-                  <div className="table-wrap" style={{ maxHeight: 380, overflowY: "auto" }}>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Exigence</th>
-                          <th>Intitulé</th>
-                          <th>Tests liés</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(content.traceability || []).map((t: any) => (
-                          <tr key={t.req_id}>
-                            <td>
-                              <b style={{ color: "var(--blue-bright)" }}>{t.req_id}</b>
-                            </td>
-                            <td className="small">{t.title}</td>
-                            <td className="small muted">{t.tests?.join(", ") || "—"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </Card>
-            </div>
-          </div>
-
-          <Card
-            title="Exigences détaillées"
-            right={<Badge tone="info">{requirementDetails.length} exigence(s)</Badge>}
-          >
+          {/* 2. Requirements & linked tests (single unified table) */}
+          <Card title="Exigences & tests liés" right={<Badge tone="neutral">{requirementDetails.length}</Badge>}>
             {requirementDetails.length === 0 ? (
-              <div className="small muted">Aucune exigence détaillée n'est associée à cette revue.</div>
+              <div className="small muted">Aucune exigence enregistrée.</div>
             ) : (
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
+                      <th>ID</th>
                       <th>Exigence</th>
-                      <th>Description</th>
-                      <th>Priorité / statut</th>
-                      <th>Scénarios liés</th>
+                      <th>Priorité</th>
+                      <th>Tests liés</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {requirementDetails.map((requirement: any) => (
-                      <tr key={requirement.req_id}>
-                        <td><b style={{ color: "var(--blue-bright)" }}>{requirement.req_id}</b></td>
+                    {requirementDetails.map((req: any) => (
+                      <tr key={req.req_id}>
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          <b style={{ color: "var(--mint-bright)" }}>{req.req_id}</b>
+                        </td>
                         <td>
-                          <div style={{ fontWeight: 650 }}>{requirement.title}</div>
-                          <div className="small muted" style={{ marginTop: 4 }}>{requirement.description}</div>
-                          {requirement.ambiguities && (
+                          <div style={{ fontWeight: 600 }}>{req.title}</div>
+                          {req.description && req.description.trim() !== req.title.trim() && (
+                            <div className="small muted" style={{ marginTop: 3 }}>{req.description}</div>
+                          )}
+                          {req.ambiguities && (
                             <div className="small" style={{ color: "var(--orange)", marginTop: 4 }}>
-                              À clarifier : {requirement.ambiguities}
+                              ⚠ {req.ambiguities}
                             </div>
                           )}
                         </td>
                         <td>
-                          <div className="row" style={{ gap: 6 }}>
-                            <Badge tone="neutral">{requirement.priority}</Badge>
-                            <Badge tone={statusTone(requirement.status)}>{requirement.status}</Badge>
-                          </div>
+                          <Badge tone={statusTone(req.priority)}>{req.priority}</Badge>
                         </td>
-                        <td className="small">{requirement.tests?.join(", ") || "Aucun"}</td>
+                        <td className="small muted">{req.tests?.join(", ") || "—"}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -322,55 +185,85 @@ export default function ReportDetailPage() {
             )}
           </Card>
 
-          <Card title="Scénarios de test détaillés" right={<Badge tone="info">{testCases.length} scénario(s)</Badge>}>
-            {testCases.length === 0 ? (
-              <div className="small muted">Aucun scénario détaillé n'est associé à cette revue.</div>
+          {/* 3. Anomalies (grouped once per unique error) */}
+          <Card
+            title="Anomalies"
+            right={
+              <Badge tone={groupedAnomalies.length ? "warn" : "ok"}>{groupedAnomalies.length}</Badge>
+            }
+          >
+            {groupedAnomalies.length === 0 ? (
+              <div className="small muted">Aucune anomalie enregistrée à la date de cette revue.</div>
             ) : (
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
+                      <th>Gravité</th>
+                      <th>Source</th>
+                      <th>Problème &amp; suggestion</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groupedAnomalies.map((a: any) => (
+                      <tr key={a.id}>
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          <div className="row" style={{ gap: 6 }}>
+                            <Badge tone={statusTone(a.severity)}>{a.severity}</Badge>
+                            {a.occurrences > 1 && <Badge tone="neutral">×{a.occurrences}</Badge>}
+                          </div>
+                        </td>
+                        <td className="small" style={{ minWidth: 180 }}>
+                          <div style={{ fontWeight: 600, wordBreak: "break-word" }}>{a.test_name}</div>
+                          {a.file_path && (
+                            <div className="muted" style={{ marginTop: 3, wordBreak: "break-all" }}>
+                              {a.file_path}{a.line ? `:${a.line}` : ""}
+                            </div>
+                          )}
+                        </td>
+                        <td className="small">
+                          <div style={{ fontWeight: 600 }}>{a.message}</div>
+                          {a.probable_cause && <div className="muted" style={{ marginTop: 4 }}>{a.probable_cause}</div>}
+                          {a.suggestion && <div style={{ color: "var(--mint-bright)", marginTop: 5 }}>→ {a.suggestion}</div>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          {/* 4. Test cases & Execution history */}
+          <Card title="Scénarios de test" right={<Badge tone="neutral">{testCases.length}</Badge>}>
+            {testCases.length === 0 ? (
+              <div className="small muted">Aucun scénario associé.</div>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>ID</th>
                       <th>Scénario</th>
                       <th>Exigence</th>
-                      <th>Priorité / statut</th>
-                      <th>Résultat attendu</th>
-                      <th>Préparation et étapes</th>
+                      <th>Statut</th>
                     </tr>
                   </thead>
                   <tbody>
                     {testCases.map((test: any) => (
                       <tr key={test.test_id}>
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          <b style={{ color: "var(--mint-bright)" }}>{test.test_id}</b>
+                        </td>
                         <td>
-                          <b style={{ color: "var(--blue-bright)" }}>{test.test_id}</b>
-                          <div style={{ fontWeight: 600, marginTop: 3 }}>{test.name}</div>
-                          {test.feature && <div className="small muted">{test.feature}</div>}
+                          <div style={{ fontWeight: 600 }}>{test.name}</div>
+                          {test.expected_result && (
+                            <div className="small muted" style={{ marginTop: 3 }}>{test.expected_result}</div>
+                          )}
                         </td>
                         <td className="small">{test.requirement_req_id || "—"}</td>
                         <td>
-                          <div className="row" style={{ gap: 6 }}>
-                            <Badge tone="neutral">{test.priority}</Badge>
-                            <Badge tone={statusTone(test.status)}>{test.status}</Badge>
-                          </div>
-                        </td>
-                        <td className="small">{test.expected_result || "Non renseigné"}</td>
-                        <td className="small">
-                          <details className="json-details">
-                            <summary>Afficher le déroulé</summary>
-                            <div style={{ marginTop: 8 }}>
-                              <b>Préconditions</b>
-                              <div className="muted">{test.preconditions || "Aucune"}</div>
-                              <b style={{ display: "block", marginTop: 8 }}>Données de test</b>
-                              <div className="muted">{test.test_data || "Aucune"}</div>
-                              <b style={{ display: "block", marginTop: 8 }}>Étapes</b>
-                              {test.steps?.length ? (
-                                <ol style={{ paddingLeft: 20, margin: "4px 0" }}>
-                                  {test.steps.map((step: any, index: number) => (
-                                    <li key={index}>{typeof step === "string" ? step : JSON.stringify(step)}</li>
-                                  ))}
-                                </ol>
-                              ) : <div className="muted">Aucune étape renseignée.</div>}
-                            </div>
-                          </details>
+                          <Badge tone={statusTone(test.status)}>{test.status}</Badge>
                         </td>
                       </tr>
                     ))}
@@ -380,31 +273,31 @@ export default function ReportDetailPage() {
             )}
           </Card>
 
-          <Card title="Historique détaillé des exécutions" right={<Badge tone="neutral">{executionHistory.length} run(s)</Badge>}>
+          <Card title="Exécutions" right={<Badge tone="neutral">{executionHistory.length}</Badge>}>
             {executionHistory.length === 0 ? (
-              <div className="small muted">Aucune exécution n'était enregistrée à la date de cette revue.</div>
+              <div className="small muted">Aucune exécution à la date de cette revue.</div>
             ) : (
               <div className="table-wrap">
                 <table>
                   <thead>
-                    <tr><th>Exécution</th><th>Outil</th><th>Commande</th><th>Résumé</th></tr>
+                    <tr>
+                      <th>Run</th>
+                      <th>Date</th>
+                      <th>Statut</th>
+                      <th>Résultats</th>
+                    </tr>
                   </thead>
                   <tbody>
                     {executionHistory.map((run: any) => (
                       <tr key={run.id}>
-                        <td>
-                          <b>Run #{run.id}</b>
-                          <div className="small muted">{new Date(run.created_at).toLocaleString("fr-FR")}</div>
-                          <Badge tone={statusTone(run.status)}>{run.status}</Badge>
-                        </td>
-                        <td className="small">{run.tool}</td>
-                        <td className="small" style={{ wordBreak: "break-word" }}>{run.command || "—"}</td>
-                        <td>
-                          <div className="row" style={{ gap: 6 }}>
-                            {Object.entries(run.summary || {}).map(([key, value]) => (
-                              <Badge key={key} tone="neutral">{key} : {String(value)}</Badge>
-                            ))}
-                          </div>
+                        <td><b>#{run.id}</b></td>
+                        <td className="small muted">{new Date(run.created_at).toLocaleString("fr-FR")}</td>
+                        <td><Badge tone={statusTone(run.status)}>{run.status}</Badge></td>
+                        <td className="small muted">
+                          {Object.entries(run.summary || {})
+                            .filter(([, v]) => Number(v) > 0)
+                            .map(([k, v]) => `${k}: ${v}`)
+                            .join(" · ") || "—"}
                         </td>
                       </tr>
                     ))}
@@ -414,47 +307,10 @@ export default function ReportDetailPage() {
             )}
           </Card>
 
-          <Card title="Anomalies et diagnostics détaillés" right={<Badge tone={anomalyDetails.length ? "warn" : "ok"}>{anomalyDetails.length}</Badge>}>
-            {anomalyDetails.length === 0 ? (
-              <div className="small muted">Aucune anomalie n'était enregistrée à la date de cette revue.</div>
-            ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr><th>Gravité / confiance</th><th>Source</th><th>Message</th><th>Cause probable / suggestion</th></tr>
-                  </thead>
-                  <tbody>
-                    {anomalyDetails.map((anomaly: any) => (
-                      <tr key={anomaly.id}>
-                        <td>
-                          <div className="row" style={{ gap: 6 }}>
-                            <Badge tone={statusTone(anomaly.severity)}>{anomaly.severity}</Badge>
-                            <Badge tone={anomaly.confidence === "confirmed" ? "ok" : "warn"}>{anomaly.confidence}</Badge>
-                          </div>
-                          <div className="small muted" style={{ marginTop: 5 }}>{anomaly.detected_technology}</div>
-                          <div className="small muted">{new Date(anomaly.created_at).toLocaleString("fr-FR")}</div>
-                        </td>
-                        <td className="small">
-                          <b>{anomaly.test_name}</b>
-                          <div className="muted" style={{ marginTop: 4, wordBreak: "break-all" }}>
-                            {anomaly.file_path}{anomaly.line ? `:${anomaly.line}` : ""}
-                          </div>
-                          {anomaly.run_id && <div className="muted">Run #{anomaly.run_id}</div>}
-                        </td>
-                        <td className="small">{anomaly.message}</td>
-                        <td className="small">
-                          <div>{anomaly.probable_cause}</div>
-                          {anomaly.suggestion && (
-                            <div style={{ color: "var(--mint-bright)", marginTop: 6 }}>{anomaly.suggestion}</div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
+          <details className="json-details">
+            <summary>Afficher les données brutes (JSON)</summary>
+            <pre style={{ marginTop: 10 }}>{JSON.stringify(content, null, 2)}</pre>
+          </details>
         </div>
       )}
     </div>

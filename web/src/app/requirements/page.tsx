@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, API_BASE } from "../../lib/api";
+import { api, apiFetch } from "../../lib/api";
 import { useApp } from "../../components/AppShell";
 import { Icon } from "../../components/Icons";
 import { Alert, Badge, Card, Empty, PageHeader, Progress, Spinner, statusTone } from "../../components/UI";
@@ -36,8 +36,7 @@ export default function RequirementsPage() {
     <div>
       <PageHeader
         title="Analyse des exigences"
-        subtitle="TESTORA ANALYST transforme votre cahier des charges en exigences structurées et identifiables."
-        actions={<Badge tone="violet"><Icon.doc size={12} /> {reqs.length} exigences</Badge>}
+        subtitle="Collez ou importez votre cahier des charges pour extraire des exigences claires."
       />
       {err && <Alert kind="error">Erreur : {err}</Alert>}
       {result && (
@@ -61,7 +60,7 @@ export default function RequirementsPage() {
                     const f = e.target.files?.[0]; if (!f) return;
                     const fd = new FormData(); fd.append("file", f);
                     try {
-                      const r = await fetch(`${API_BASE}/projects/${projectId}/analyze-spec/upload`, { method: "POST", body: fd });
+                      const r = await apiFetch(`/projects/${projectId}/analyze-spec/upload`, { method: "POST", body: fd });
                       const data = await r.json();
                       if (!r.ok) throw new Error(data.detail || String(r.status));
                       setResult(data); await load(Number(projectId));
@@ -100,7 +99,9 @@ export default function RequirementsPage() {
                         </td>
                         <td>
                           <div style={{ fontWeight: 600 }}>{r.title}</div>
-                          <div className="small muted" style={{ marginTop: 3 }}>{r.description}</div>
+                          {r.description && r.description.trim() !== r.title.trim() && (
+                            <div className="small muted" style={{ marginTop: 3 }}>{r.description}</div>
+                          )}
                           {r.ambiguities && <div className="small" style={{ marginTop: 5, color: "var(--orange)" }}>⚠ {r.ambiguities}</div>}
                         </td>
                       </tr>

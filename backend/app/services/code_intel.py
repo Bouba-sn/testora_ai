@@ -97,6 +97,97 @@ def analyze_python_project(root_path: str) -> Dict[str, Any]:
     }
 
 
+def _module_name_from_rel(rel: str) -> str:
+    """Convert relative Python path like 'src/auth.py' -> 'src.auth'."""
+    p = Path(rel)
+    parts = list(p.with_suffix("").parts)
+    if parts and parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
+def _format_signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    """Build a readable Python function signature WITHOUT its body."""
+    prefix = "async def " if isinstance(node, ast.AsyncFunctionDef) else "def "
+    try:
+        args_str = ast.unparse(node.args)
+    except Exception:
+        args_str = ", ".join(a.arg for a in node.args.args)
+    ret_str = ""
+    if node.returns is not None:
+        try:
+            ret_str = f" -> {ast.unparse(node.returns)}"
+        except Exception:
+            ret_str = ""
+    doc = ast.get_docstring(node)
+    sig = f"{prefix}{node.name}({args_str}){ret_str}:"
+    if doc:
+        first_line = doc.strip().splitlines()[0][:180]
+        sig += f'\n    """{first_line}"""'
+    return sig
+
+
+def extract_function_signatures(root_path: str) -> List[Dict[str, Any]]:
+    """Extract ONLY public function signatures (never bodies) for spec-driven testing."""
+    root = Path(root_path).resolve()
+    if not root.is_dir():
+        return []
+    skip = {".venv", "venv", "__pycache__", "node_modules", ".git", "dist", "build", "workspace", "tests"}
+    signatures: List[Dict[str, Any]] = []
+    for p in sorted(root.rglob("*.py")):
+        if any(part in skip for part in p.parts):
+            continue
+        if p.name.startswith("test_") or p.name.endswith("_test.py"):
+            continue
+        rel = _safe_rel(p, root)
+        if rel.startswith("tests"):
+            continue
+        try:
+            source = p.read_text(encoding="utf-8", errors="ignore")
+            tree = ast.parse(source, filename=rel)
+        except (OSError, SyntaxError):
+            continue
+        module = _module_name_from_rel(rel)
+        if not module:
+            continue
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
+                signatures.append({
+                    "file": rel.replace("\\", "/"),
+                    "module": module,
+                    "name": node.name,
+                    "signature": _format_signature(node),
+                    "lineno": node.lineno,
+                })
+    return signatures
+
+
+def read_function_source(root_path: str, file_rel: str, func_name: str) -> Dict[str, Any]:
+    """Safely read one function's implementation (used ONLY after a failure for diagnosis)."""
+    root = Path(root_path).resolve()
+    target = (root / file_rel).resolve()
+    if not target.is_relative_to(root) or not target.is_file():
+        return {"error": f"Fichier introuvable ou hors projet: {file_rel}"}
+    try:
+        source = target.read_text(encoding="utf-8", errors="ignore")
+        tree = ast.parse(source, filename=file_rel)
+    except (OSError, SyntaxError) as exc:
+        return {"error": str(exc)}
+    lines = source.splitlines()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == func_name:
+            end = getattr(node, "end_lineno", node.lineno + 30)
+            snippet = "\n".join(lines[node.lineno - 1 : end])
+            return {
+                "file": file_rel.replace("\\", "/"),
+                "name": func_name,
+                "start_line": node.lineno,
+                "end_line": end,
+                "code": snippet[:4000],
+            }
+    return {"error": f"Fonction '{func_name}' introuvable dans {file_rel}"}
+
+
 def analyze_project(root_path: str) -> Dict[str, Any]:
     """Report project languages and avoid presenting non-Python projects as Python."""
     root = Path(root_path)

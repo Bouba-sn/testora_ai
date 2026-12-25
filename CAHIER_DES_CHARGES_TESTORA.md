@@ -1,271 +1,185 @@
-# CAHIER DES CHARGES OFFICIEL — TESTORA (v1.0)
+# CAHIER DES CHARGES OFFICIEL — TESTORA (v1.1)
 
 ## Agent intelligent multiplateforme d'assurance qualité logicielle
 
-**Version :** 1.0 — Document de référence  
-**Statut :** Projet proposé pour un hackathon, avec ambition de développement professionnel  
+**Version :** 1.1 — Mise à jour de référence  
+**Statut :** MVP fonctionnel (hackathon), en préparation de démonstration et d'exposition externe  
 **Domaine :** Génie logiciel — Intelligence artificielle — Assurance qualité logicielle  
-**Type de solution :** Agent IA autonome à autonomie contrôlée  
-**Plateformes :** Application Web + Extensions IDE  
-**Éditeurs ciblés :** Visual Studio Code et VSCodium  
-**Langage principal :** Python  
-**Langage de développement des extensions :** TypeScript
+**Type de solution :** Agent IA autonome avec garde-fous techniques et preuve par exécution  
+**Plateformes :** Application Web + Extensions IDE (VS Code / VSCodium)  
+**Langage principal :** Python (FastAPI, Pytest, AST)  
+**Langage Web & Extensions :** TypeScript (Next.js 15, React 18, VS Code Extension API)
 
-> **Évolution fonctionnelle (demande utilisateur) :** l'agent fonctionne désormais en **mode autonome complet**, sans demander de validations interactives à l'utilisateur. Les clauses « autonomie contrôlée / validation humaine » ci-dessous sont remplacées par : exécution automatique de l'analyse, de la génération/exécution des tests, du diagnostic multi-technologies, de la mémoire auto-validée et du rapport. Les garde-fous techniques restent en vigueur : aucun changement du code source du projet, exécution cantonnée au workspace TESTORA ou au `source_path`, jamais en production, secrets exclus et fichiers traités comme données non fiables.
+> **Principe directeur :** *« Les autres outils demandent au code s'il a raison. TESTORA le demande au cahier des charges. »*  
+> Les tests exécutables sont générés à partir des exigences et des **signatures seules** (jamais du corps des fonctions). Aucun succès n'est affiché sans exécution réelle, et aucune solution n'est marquée « validée » sans preuve par les tests ou validation explicite d'un humain.
 
 ---
 
 ## 1. PRÉSENTATION GÉNÉRALE
 
 ### 1.1. Nom du projet
-TESTORA.
+**TESTORA** — *Codez avec confiance. Testez avec intelligence.*
 
-### 1.2. Description du projet
-TESTORA est un agent intelligent spécialisé dans l'assurance qualité logicielle (Software Quality Assurance).
+### 1.2. Description
+TESTORA est un agent intelligent d'assurance qualité logicielle destiné aux étudiants, développeurs et équipes informatiques.
 
-Sa mission est d'accompagner les étudiants, développeurs et équipes informatiques dans la conception, l'analyse, la vérification et l'amélioration de leurs applications.
+Il comprend un cahier des charges, extrait des exigences structurées, inspecte le code source, conçoit et génère de **vrais tests exécutables** à partir des exigences et signatures seules, les exécute dans un environnement contrôlé, diagnostique les échecs **en français**, capitalise les erreurs en mémoire, propose des **correctifs prouvés sur copie isolée** et produit des revues qualité complètes.
 
-Grâce à l'intelligence artificielle, TESTORA est capable de comprendre un cahier des charges, d'analyser les exigences fonctionnelles et non fonctionnelles, d'examiner le code source, d'identifier les risques, de concevoir des scénarios de tests, de générer des scripts de tests compatibles avec les technologies utilisées et de les exécuter dans un environnement contrôlé.
+Il est accessible depuis :
+- Une **plateforme Web** multi-utilisateurs (avec authentification et isolation des projets par compte).
+- Une **extension IDE** pour Visual Studio Code et VSCodium.
 
-L'agent dispose également d'une mémoire technique persistante qui lui permet de conserver les erreurs rencontrées, de reconnaître les problèmes récurrentes et de réutiliser les solutions précédemment validées.
-
-TESTORA est accessible depuis deux environnements complémentaires :
-- Une plateforme Web permettant de gérer les projets, consulter les analyses, administrer les tests et suivre la qualité des applications.
-- Des extensions intégrées directement dans les éditeurs Visual Studio Code et VSCodium permettant au développeur d'interagir avec l'agent sans quitter son environnement de programmation.
-
-Les deux environnements reposent sur un moteur intelligent commun.
-
-### 1.3. Vision
-Faire de TESTORA un compagnon intelligent de référence pour l'assurance qualité logicielle, capable d'accompagner les développeurs tout au long du cycle de développement de leurs applications.
-
-### 1.4. Mission
-Rendre les tests logiciels plus intelligents, accessibles, automatisés, compréhensibles et continuellement améliorés grâce à l'intelligence artificielle.
-
-### 1.5. Signature proposée
-**TESTORA — Codez avec confiance. Testez avec intelligence.**
+Les deux reposent sur un moteur central commun (`backend/`).
 
 ---
 
-## 2. PROBLÉMATIQUE
+## 2. PROBLÉMATIQUE & SOLUTION
 
 Difficultés ciblées :
-1. Les tests sont parfois négligés par manque de temps.
-2. La conception des scénarios de tests nécessite des connaissances spécifiques.
-3. Certaines erreurs passent inaperçues pendant le développement.
-4. Les développeurs rencontrent régulièrement les mêmes problèmes.
-5. L'analyse des résultats des tests peut être difficile pour les débutants.
-6. Les outils classiques ne relient pas toujours les exigences du cahier des charges aux tests réalisés.
-7. Les développeurs doivent souvent quitter leur environnement de programmation pour utiliser différents outils de vérification.
-8. Les équipes ont parfois du mal à suivre l'évolution de la qualité de leurs applications.
+1. Les tests sont souvent négligés par manque de temps ou de méthode.
+2. Les générateurs classiques partent du code existant et risquent de valider un bug déjà présent.
+3. Les faux « tout va bien » (tests vides ou ignorés comptés comme réussis) masquent des défauts réels.
+4. Les messages d'erreur techniques sont difficiles à interpréter pour les débutants et rarement en français.
+5. Les mêmes erreurs réapparaissent d'un run à l'autre sans capitalisation.
+6. Les exigences du cahier des charges sont rarement reliées de bout en bout aux tests et aux revues.
 
-### 2.1. Solution proposée
-TESTORA centralise les principales opérations d'assurance qualité logicielle via un agent IA capable de planifier, utiliser des outils spécialisés, exécuter des vérifications autorisées, interpréter les résultats et conserver les connaissances acquises.
+TESTORA répond à ces enjeux par un agent outillé qui relie **Exigences ↔ Signatures ↔ Tests réels ↔ Exécution ↔ Diagnostic en français ↔ Correctif prouvé ↔ Mémoire ↔ Revue détaillée**.
 
 ---
 
-## 3. OBJECTIFS DU PROJET
+## 3. ARCHITECTURE GÉNÉRALE
 
-### 3.1. Objectif général
-Développer un agent intelligent multiplateforme capable d'automatiser et d'améliorer les processus de conception et de vérification des tests logiciels.
-
-### 3.2. Objectifs spécifiques
-- Analyser automatiquement les cahiers des charges.
-- Identifier les exigences fonctionnelles et non fonctionnelles.
-- Comprendre la structure des projets informatiques.
-- Examiner le code source.
-- Détecter les anomalies potentielles.
-- Identifier les risques liés aux fonctionnalités.
-- Générer des scénarios de tests pertinents.
-- Générer des scripts de tests compatibles avec les projets.
-- Exécuter les tests dans des environnements contrôlés.
-- Diagnostiquer les erreurs détectées.
-- Proposer des corrections explicables.
-- Conserver une mémoire technique des erreurs récurrentes.
-- Relier les exigences aux tests et aux résultats.
-- Produire des rapports de qualité.
-- Permettre une interaction directe avec l'agent depuis les éditeurs de code.
-- Synchroniser les projets et les historiques entre TESTORA Web et TESTORA IDE.
-
----
-
-## 4. ARCHITECTURE GÉNÉRALE DU PRODUIT
-
-### 4.1. TESTORA Web
-Plateforme centrale de gestion et supervision : projets, cahiers des charges, fichiers sources, analyses, scénarios, exécutions, diagnostics, mémoire technique, rapports, permissions, historique.
-
-### 4.2. TESTORA IDE
-Extension pour VS Code et VSCodium : dialogue agent, analyse projet/fichier, diagnostics dans l'éditeur, génération/exécution tests, corrections proposées (avec validation), mémoire, rapports, synchronisation Web.
-
-### 4.3. TESTORA Central Engine
-Cerveau du produit : orchestrateur IA, analyse exigences, analyse code, planification tests, génération tests, exécution, diagnostic, mémoire intelligente, gestion projets, rapports. Services communs aux deux interfaces.
-
-### 4.4. TESTORA Local Bridge
-Service local sécurisé entre extensions IDE et ressources locales : accès aux fichiers autorisés, transmission contexte, exécution locale, récupération résultats, permissions, communications locales sécurisées.
-
----
-
-## 5. MODULES FONCTIONNELS
-
-### MODULE 1 — TESTORA ANALYST
-Analyse cahiers des charges (PDF/DOCX/TXT/MD), extraction exigences fonctionnelles/non fonctionnelles, fonctionnalités, contraintes, ambiguïtés, manques, contradictions, structuration et IDs uniques. Demande des précisions si incomplet.
-
-### MODULE 2 — TESTORA CODE INTELLIGENCE
-Analyse structure, langages/frameworks, fonctions/composants, AST, erreurs potentielles, mauvaises pratiques, zones peu testées, dépendances, comparaison exigences/code. Distingue erreur certaine / risque / recommandation.
-
-### MODULE 3 — TESTORA TEST DESIGNER
-Tests : fonctionnels, unitaires, intégration, négatifs, validation données, valeurs limites, régression, compatibilité, sécurité de 1er niveau, performance adaptée.
-Chaque scénario : ID, nom, exigence, fonctionnalité, préconditions, données, étapes, résultat attendu, priorité, statut.
-
-### MODULE 4 — TESTORA EXECUTOR
-Détection outils, exécution (unitaires/intégration/web), collecte résultats/traces, comparaison attendu/obtenu, gestion statuts, historique. Technologies initiales : Pytest, Playwright. Exécution en environnement contrôlé (restrictions fichiers/réseau/ressources/durée). Aucune exécution en prod sans autorisation explicite.
-
-### MODULE 5 — TESTORA DIAGNOSTIC
-Analyse erreurs/traces, fichiers concernés, causes probables, classification, gravité (Critique/Élevée/Moyenne/Faible/Information), explication pédagogique, propositions/correctifs consultables, comparaison avant/après. Signale clairement les hypothèses.
-
-### MODULE 6 — TESTORA MEMORY
-Mémoire technique persistante : erreurs, contexte, fichiers, solutions proposées/validées, reconnaissance similarités, récurrences, recherche, recommandations, mémoire par projet.
-Entrée : ID, type, description, langage, fichier, contexte, cause, solution proposée, validée ou non, occurrences, dates, historique.
-Règle : une correction n'est validée qu'après approbation et vérification.
-
-### MODULE 7 — TESTORA QUALITY REPORT
-Indicateurs : exigences identifiées/couvertes, tests générés/exécutés/réussis/échoués/non exécutés, anomalies par gravité, historique, évolution couverture. Tableau de bord, rapports détaillés, export PDF, comparaison versions. Couverture calculée sur exigences liées à des tests.
-
-### MODULE 8 — TESTORA COPILOT
-Interface conversationnelle contextuelle (analyse projet/module, génération tests, diagnostic, mémoire, comparaison versions, rapport, explications pédagogiques).
-
----
-
-## 6. FONCTIONNALITÉS SPÉCIFIQUES À TESTORA IDE
-- Panneau latéral (chat, analyses, tests, diagnostics, mémoire, rapports, statut connexion).
-- Analyse fichier ouvert / projet (contexte minimal nécessaire).
-- Diagnostics éditeur (fichier + emplacement).
-- Propositions de correction avec aperçu et diff, application uniquement après validation explicite.
-- Génération tests depuis sélection (fonction/fichier/module).
-- Exécution tests et affichage résultats dans l'éditeur.
-- Synchronisation Web/IDE (projets, exigences, scénarios, résultats, anomalies, mémoire, rapports).
-- Commandes : Ouvrir assistant, Analyser fichier/projet, Générer tests, Exécuter tests, Diagnostiquer erreurs, Consulter mémoire, Générer rapport, Synchroniser projet.
-
----
-
-## 7. SYSTÈME D'INTELLIGENCE ARTIFICIELLE
-
-### 7.1. Principe
-Agent orchestrateur : comprendre, planifier, sélectionner outils, interpréter résultats, décider prochaines étapes autorisées (pas un simple chatbot).
-
-### 7.2. Architecture agentique
-Outils/compétences : analyse documentaire, analyse syntaxique, lecture projet, génération scénarios/scripts, exécution tests, diagnostic, recherche/enregistrement mémoire, génération rapports. Composants séparés possibles, sans obligation d'agents autonomes multiples.
-
-### 7.3. Cycle opérationnel
-1. Réception demande 2. Compréhension contexte 3. Collecte infos autorisées 4. Identification objectif 5. Plan 6. Sélection outils 7. Exécution autorisée 8. Analyse résultats 9. Adaptation 10. Enregistrement connaissances 11. Présentation résultats (avec résumé explicable).
-
-### 7.4. Modèle IA
-Gemini API pour v1, avec couche d'abstraction pour autres fournisseurs.
-
-### 7.5. Limites IA
-Distinguer : erreurs confirmées, anomalies probables, risques, recommandations, informations insuffisantes. Ne jamais présenter une supposition comme certitude.
-
----
-
-## 8. AUTONOMIE ET CONTRÔLE HUMAIN (autonomie contrôlée)
-
-### Actions autonomes autorisées
-Lecture fichiers autorisés, analyse code/exigences, génération scénarios/scripts (espace dédié), consultation mémoire, diagnostic, rapports, exécution tests en environnement préalablement autorisé.
-
-### Actions soumises à validation
-Modification code existant, application correctif, suppression fichiers, modification configs sensibles, installation dépendances, opérations DB réelles, services externes, opérations à risque.
-
-**Principe : TESTORA peut recommander et préparer une correction, mais le développeur reste maître de son code.**
-
----
-
-## 9. ARCHITECTURE TECHNIQUE
-
-| Composant | Technologie |
+| Composant | Rôle |
 |---|---|
-| Langage principal agent | Python |
-| Backend | FastAPI |
-| Frontend Web | Next.js |
-| Langage frontend | TypeScript |
-| Extensions IDE | TypeScript |
-| IA | Gemini API |
-| Analyse syntaxique | AST et Tree-sitter |
-| Tests Python | Pytest |
-| Tests Web | Playwright |
-| Base de données MVP | SQLite |
-| Base de données évolutive | PostgreSQL |
-| Communication | REST API et WebSocket |
-| Exécution isolée | Docker |
-| Gestion des versions | Git |
-
-Couches : Interfaces (Web/VS Code/VSCodium) → Communication (API, sessions, auth, sync, Local Bridge) → Intelligence (orchestrateur + modules) → Exécution (runner, isolation, résultats, permissions) → Stockage (projets, exigences, tests, résultats, anomalies, mémoire, historique).
-
-Principe : logique métier centralisée dans le moteur; Local Bridge pour accès poste dev.
+| **TESTORA Central Engine** (`backend/`) | API FastAPI, authentification, orchestrateur IA avec appel d'outils, analyse CDC/AST, génération/exécution de tests, diagnostic, mémoire, correctifs isolés, rapports. |
+| **TESTORA Web** (`web/`) | Interface Next.js : connexion, tableau de bord analytique, projets (import `.zip`), exigences, code intelligence, laboratoire de tests, diagnostics, mémoire, revues détaillées, assistant avec journal d'agent, paramètres. |
+| **TESTORA IDE** (`ide-extension/`) | Extension VS Code / VSCodium connectée au moteur central avec authentification par jeton sécurisé. |
+| **TESTORA Local Bridge** (`local-bridge/`) | Pont local optionnel pour relier l'IDE aux fichiers autorisés. |
 
 ---
 
-## 10. SÉCURITÉ ET CONFIDENTIALITÉ
-Auth, permissions, protection clés API, chiffrement communications, contrôle fichiers accessibles, protection accès non autorisés, isolation exécution, limitation ressources, journalisation, protection injections d'instructions, exclusion secrets des transmissions IA, suppression données projet. Documents/fichiers traités comme données non fiables. Configuration confidentialité pour données envoyées au fournisseur IA externe.
+## 4. MODULES FONCTIONNELS (ÉTAT v1.1)
+
+### MODULE 1 — TESTORA AUTH (Authentification & isolation)
+- Inscription et connexion par **e-mail et mot de passe** (hachage `PBKDF2-SHA256`, 600 000 itérations, mot de passe ≥ 12 caractères avec confirmation).
+- Confirmation d'e-mail et réinitialisation de mot de passe (via **SMTP** en production, ou mode local explicite `AUTH_LOCAL_MODE=true` pour le développement sans SMTP).
+- **Connexion Google OAuth 2.0** (flux `state` + code d'échange éphémère à usage unique pour Web et IDE).
+- **Isolation stricte des projets** : chaque projet possède un `owner_id` ; un utilisateur ne voit et ne manipule que ses propres projets. Les projets historiques sans propriétaire sont rattachés au premier compte vérifié.
+
+### MODULE 2 — TESTORA ANALYST (Analyse des exigences)
+- Formats supportés : **TXT, MD, PDF et DOCX** (`python-docx`).
+- Extraction structurée (`REQ-001`, type fonctionnel / non fonctionnel, titre complet sans coupure en milieu de mot, description, priorité, ambiguïtés, informations manquantes).
+- Réponses demandées exclusivement en **français**.
+
+### MODULE 3 — TESTORA CODE INTELLIGENCE
+- Analyse statique AST Python : fichiers, fonctions, classes, erreurs de syntaxe, risques (`bare except`, `print` debug, `TODO/FIXME`), fonctions potentiellement non testées.
+- Extraction des **signatures publiques sans le corps des fonctions** (`extract_function_signatures`) pour empêcher le générateur de tests de recopier un bug.
+- Lecture ciblée d'une fonction (`read_function_source`) autorisée **uniquement après un échec de test** pour expliquer la cause racine.
+- Contrôle strict de périmètre via `Path.is_relative_to`.
+
+### MODULE 4 — TESTORA TEST DESIGNER (Tests réels pilotés par l'exigence)
+- Création des scénarios traçables (`TC-001`… : nominal, cas d'erreur, valeurs limites) reliés aux exigences.
+- Génération IA de fichiers `pytest` exécutables à partir de l'exigence et des signatures seules.
+- **Validation AST avant écriture/exécution** :
+  - refuse syntaxe invalide, absence d'import d'un module du projet, imports système/réseau interdits (`os`, `sys`, `subprocess`, `socket`, `shutil`, `pathlib`, `urllib`, `requests`, `httpx`, `ctypes`, `importlib`, `pickle`, …), appels interdits (`open`, `eval`, `exec`, `compile`, `__import__`), `assert True` et `pytest.skip`/`xfail` sans assertion réelle.
+  - jusqu'à **3 essais** avec retour précis du motif de refus au modèle IA.
+- En cas d'échec de génération, le scénario est honnêtement marqué *non généré* / ignoré (`pytest.skip`), jamais déclaré réussi.
+
+### MODULE 5 — TESTORA EXECUTOR
+- Exécution réelle via **Pytest** (et runner **PHP** pour PHPUnit/Pest/syntaxe) dans un thread dédié (`asyncio.to_thread`) pour garder l'API réactive.
+- **Mode Docker par défaut** : instantané sans secrets, montage en lecture seule, `--network=none`, `--read-only`, utilisateur non-root, limites CPU/mémoire/processus.
+- Mode local (`TESTORA_RUNNER_MODE=local`) disponible uniquement sur configuration explicite pour le développement sur du code de confiance, avec `PYTHONPATH` pointant vers le projet et environnement expurgé des secrets.
+- Les erreurs d'infrastructure Docker sont signalées comme `runner_error` et ne sont **jamais** enregistrées comme anomalies de code.
+- **Mapping exact** des résultats `pytest` (`nodeid`) vers chaque scénario et calcul de la **couverture en 3 états** :
+  - **Vérifiée** : au moins un test réel réussi, aucun échec.
+  - **En échec** : au moins un test en échec ou en erreur.
+  - **Non vérifiée** : aucun test exécuté avec succès (scénarios en attente ou ignorés).
+
+### MODULE 6 — TESTORA DIAGNOSTIC & CORRECTIF PROUVÉ
+- Diagnostic automatique du projet (sans source ni message d'erreur obligatoire) **ou** diagnostic libre d'une erreur/stack trace multi-technologies.
+- Explications (`probable_cause`) et recommandations (`suggestion`) rédigées **en français clair**.
+- Regroupement des anomalies identiques dans l'interface (`×N`) pour éviter les répétitions.
+- **Correctif prouvé sur copie isolée** (`POST /projects/{id}/anomalies/{anomaly_id}/propose-fix`) :
+  - copie temporaire du projet (l'original n'est **jamais** modifié),
+  - application du correctif proposé, ré-exécution de `pytest` avant et après,
+  - affichage du diff unifié et du verdict (`prouvé` uniquement si `passed > 0`, `failed == 0`, `errors == 0`).
+
+### MODULE 7 — TESTORA MEMORY
+- Base de connaissances persistante par projet (empreinte, type, langage, occurrences, cause, solution proposée, solution validée, historique).
+- Consultée **à partir du message d'erreur réel** pendant le diagnostic.
+- Règle stricte : une suggestion n'est marquée `validée` qu'après **validation humaine explicite** ou **preuve par les tests** (une validation humaine n'est jamais écrasée).
+
+### MODULE 8 — TESTORA QUALITY REPORT (Revues détaillées)
+- Historique des revues (`Revue #1`, `Revue #2`, …), chaque entrée ouvrant sa vue détaillée (`/reports/[id]`).
+- Vue structurée sans répétition : indicateurs clés (couverture en 3 états), exigences et tests liés, anomalies regroupées (`×N`), scénarios, historique des exécutions, export JSON.
+
+### MODULE 9 — TESTORA COPILOT (Boucle d'agent autonome)
+- Catalogue d'outils `AGENT_TOOLS` : `lire_exigences`, `lire_signatures`, `analyser_code`, `generer_tests`, `executer_tests`, `lire_fonction`, `chercher_memoire`, `proposer_correctif`, `generer_rapport`.
+- Boucle LLM limitée à **8 étapes** avec garde-fous codés :
+  - respect strict des négations (*« n'exécute pas les tests »*),
+  - `lire_fonction` bloqué avant tout échec réel,
+  - interdiction d'affirmer un succès sans exécution réelle,
+  - **journal des étapes de l'agent** visible dans l'interface Assistant,
+  - repli vers l'orchestrateur déterministe si le LLM est indisponible.
+- Historique de conversation strictement **cloisonné par projet sélectionné**.
 
 ---
 
-## 11. EXPÉRIENCE UTILISATEUR ET INTERFACE
-Palette : Bleu nuit (principal), Bleu électrique (IA/interaction), Blanc, Gris, Vert (succès), Rouge (critique), Orange (avertissements).
-Navigation Web : Tableau de bord, Mes projets, Analyse des exigences, Code Intelligence, Laboratoire de tests, Diagnostics, Mémoire IA, Rapports, Assistant TESTORA, Paramètres.
-IDE : interface compacte, claire, diagnostics non intrusifs.
+## 5. INTELLIGENCE ARTIFICIELLE & TRANSPARENCE
+
+- **Couche multi-fournisseurs** (`services/common.py`) : Google Gemini (`gemini-3.5-flash-lite` par défaut), repli Ollama local (`llama3.2`) et endpoint OpenAI-compatible (Groq, OpenRouter, LM Studio).
+- **Visibilité d'état** : `GET /health` rapporte la configuration sans appel facturable ; `GET /health?probe=true` (bouton *« Tester la disponibilité »* dans **Paramètres**) effectue un appel réel et affiche le modèle actif, le mode local ou l'erreur assainie (sans jamais exposer de clé API).
+- **Tolérance JSON** : les réponses LLM renvoyées sous forme de liste JSON sont gérées sans erreur.
+- **Benchmark de fiabilité** : corpus de 15 programmes Python (10 bogués, 5 corrects) dans `backend/benchmark/`.
 
 ---
 
-## 12. GESTION DES UTILISATEURS
-Profils MVP : Étudiant, Développeur, Équipe projet, Administrateur. Collaboration avancée/rôles détaillés après MVP.
+## 6. EXPÉRIENCE UTILISATEUR & INTERFACE WEB
+
+- **Direction artistique** : thème sombre **obsidienne / charbon** (`#0c0f0e` / `#151a17`), contrastes **blanc cassé** (`#eef2ef`) et accent **vert menthe** (`#43e096`).
+- **Navigation** : Tableau de bord, Mes projets, Analyse des exigences, Code Intelligence, Laboratoire de tests, Diagnostics, Mémoire IA, Rapports, Assistant TESTORA, Paramètres.
+- **Tableau de bord** :
+  - 6 cartes indicateurs cliquables (chacune ouvre directement son espace de gestion),
+  - graphique combiné de tendance des exécutions, anneau de répartition des tests, barres de couverture et gravités,
+  - liste des dernières revues cliquables et accès rapide 2×2,
+  - **icône flottante** de l'Assistant TESTORA en bas à droite.
+- **Simplicité & clarté** : suppression des blocs techniques destinés au développeur de l'agent, regroupement des doublons (`×N`), textes en français clair, import de projet `.zip` par glisser-déposer.
 
 ---
 
-## 13. EXIGENCES NON FONCTIONNELLES
-Performance (réponse rapide, async, progression), Fiabilité (cohérence, gestion erreurs, historique, reprise), Maintenabilité (modulaire, documenté, tests auto), Évolutivité (langages, éditeurs, fournisseurs IA, moteurs tests), Accessibilité (compréhensible, pédagogique, cohérence Web/IDE).
+## 7. SÉCURITÉ, CONFIDENTIALITÉ & CONFORMITÉ
+
+- Authentification par session opaque hachée (SHA-256) et isolation des projets par propriétaire (`owner_id`).
+- Mots de passe hachés (`PBKDF2-SHA256`), vérification d'e-mail requise hors mode local.
+- Contrôle d'accès aux chemins par `Path.is_relative_to`.
+- Exécution isolée Docker par défaut (sans réseau, sans secrets, lecture seule, limites ressources).
+- Import `.zip` sécurisé (taille et nombre d'entrées limités, retrait du dossier racine unique, exclusion `.env`/clés/liens symboliques).
+- Tests automatisés isolés en mémoire et workspace temporaire (`backend/tests/conftest.py`).
+- Pour une mise en ligne publique : désactiver `AUTH_LOCAL_MODE`, configurer SMTP et Google OAuth, activer Docker (`TESTORA_RUNNER_MODE=docker`), restreindre CORS au domaine public et utiliser HTTPS.
 
 ---
 
-## 14. PÉRIMÈTRE MVP (HACKATHON)
-P0 : création projet, import cahier des charges, analyse exigences IA, import projet code, analyse fichiers Python, génération scénarios, génération scripts Pytest, exécution réelle tests, diagnostic échecs, mémoire persistante erreurs, rapports, interface conversationnelle, plateforme Web, extension VS Code, compatibilité VSCodium, synchronisation Web/IDE.
-P2 (plus tard) : sécurité avancée, nombreux langages, CI/CD, collaboration avancée.
+## 8. STACK TECHNIQUE
 
-Limites MVP : Python en profondeur, Pytest premier moteur, Playwright optionnel, base extension commune VS Code/VSCodium, modifications code sous validation humaine.
-
----
-
-## 15. SCÉNARIO OFFICIEL DE DÉMONSTRATION
-1. Création projet + import CDC sur Web → extraction exigences.
-2. Ouverture projet dans VS Code/VSCodium → connexion moteur.
-3. Demande génération tests module inscription → scénarios liés aux exigences.
-4. Génération scripts + exécution autorisée → résultats réels.
-5. Échec test → diagnostic + cause probable + proposition correction.
-6. Mémoire retrouve erreur similaire → solution validée précédente.
-7. Synchronisation Web → résultats/anomalies/historique visibles.
-8. Rapport final (couverture exigences, tests, anomalies, risques).
+| Couche | Technologies |
+|---|---|
+| Backend / Agent | Python 3.14, FastAPI, SQLAlchemy, httpx, pypdf, python-docx |
+| Exécution & isolation | Pytest, `pytest-json-report`, Docker (mode par défaut), PHPUnit/Pest (projets PHP) |
+| Frontend Web | Next.js 15, React 18, TypeScript, CSS design system sur mesure |
+| Extensions IDE | TypeScript, VS Code Extension API |
+| Base de données | SQLite (MVP), compatible PostgreSQL |
+| IA | Gemini API, Ollama local, endpoints OpenAI-compatibles |
 
 ---
 
-## 16. INDICATEURS DE RÉUSSITE
-Extraction exigences correcte (cas de référence), pertinence scénarios, exécution réelle tests, précision diagnostics, rappel erreurs enregistrées, cohérence Web/IDE, stabilité extensions, sécurité opérations, clarté rapports. Évaluation IA sur cas de référence préparés.
+## 9. VÉRIFICATION & ÉTAT DES TESTS
 
----
-
-## 17. FEUILLE DE ROUTE
-Phase 0 Préparation ; Phase 1 TESTORA CORE (FastAPI, orchestrateur, Gemini, projets, mémoire initiale) ; Phase 2 Intelligence (doc, code Python, scénarios, scripts, diagnostic) ; Phase 3 Exécution/mémoire (Pytest, sandbox, résultats, erreurs récurrentes) ; Phase 4 Web (dashboard, projets, chat, résultats, rapports) ; Phase 5 IDE (extension TS, panneau, bridge, analyse, diagnostics, tests) ; Phase 6 Compat/sync (VS Code+VSCodium, sync, sécurité) ; Phase 7 Finalisation (E2E, fixes, doc, démo).
-
----
-
-## 18. PERSPECTIVES D'ÉVOLUTION
-TESTORA PRO (tests avancés, sécu approfondie, équipes, rapports pro, GitHub/GitLab). TESTORA MULTI-LANGUAGE (JS/TS/Java/PHP/C/C++/C#/Go...). TESTORA ECOSYSTEM (JetBrains, CI/CD, agents spécialisés, analyse continue, qualité centralisée, collaboration avancée).
-
----
-
-## 19. PRINCIPES FONDAMENTAUX
-1. Agent IA, pas simple chatbot. 2. Moteur intelligent commun. 3. Comprendre avant recommander. 4. Tests vérifiables/exécutables. 5. Mémoire = connaissances techniques utiles. 6. Reconnaissance erreurs déjà vues. 7. Modifs code sous validation humaine. 8. Résultats traçables. 9. Sécurité/confidentialité by design. 10. MVP réellement fonctionnel avant d'élargir.
-
----
-
-## 20. CONCLUSION
-TESTORA vise à transformer l'assurance qualité logicielle via IA + analyse code + génération/exécution tests + diagnostic explicatif + mémoire persistante, en Web et dans l'IDE. Le développeur reste maître de son code.
+- Suite automatisée : `py -m pytest backend/tests -q` → **37 passed, 0 failed** (auth, isolation, e2e, AST, génération avec retry, boucle d'agent, correctif prouvé sur copie isolée, runner local/Docker, fournisseurs LLM, intentions).
+- Build Web : `npm --prefix web run build` → réussi (`exit code 0`).
+- **Reste à finaliser pour la mise en production / exposition externe** :
+  1. Configurer SMTP (`SMTP_HOST`, `SMTP_FROM`) et désactiver `AUTH_LOCAL_MODE`.
+  2. Renseigner `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` pour activer Google OAuth.
+  3. Démarrer Docker en mode `TESTORA_RUNNER_MODE=docker` et configurer CORS / `NEXT_PUBLIC_API_BASE` sur le domaine public.
+  4. Lancer le benchmark des 15 programmes avec un vrai modèle IA et publier les résultats mesurés dans `README.md`.
 
 **TESTORA : Codez avec confiance. Testez avec intelligence.**

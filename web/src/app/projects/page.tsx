@@ -1,7 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
 import Link from "next/link";
-import { API_BASE, api } from "../../lib/api";
+import { api, apiFetch } from "../../lib/api";
 import { useApp } from "../../components/AppShell";
 import { Icon } from "../../components/Icons";
 import { Alert, Badge, Card, Empty, PageHeader } from "../../components/UI";
@@ -39,7 +39,7 @@ export default function ProjectsPage() {
       fd.append("file", file);
       fd.append("name", name);
       fd.append("description", description);
-      const res = await fetch(`${API_BASE}/projects/upload`, { method: "POST", body: fd });
+      const res = await apiFetch("/projects/upload", { method: "POST", body: fd });
       if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
       const p: { id: number; name: string } = await res.json();
       setMsg(`Projet « ${p.name} » importé. Vous pouvez maintenant lancer ses tests.`);

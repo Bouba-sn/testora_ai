@@ -13,7 +13,7 @@ class LLMProviderError(Exception):
 
 
 class LLMService:
-    """Gemini-first provider with Ollama and OpenAI-compatible fallbacks."""
+    """Gemini-first provider with OpenAI-compatible and Ollama fallbacks."""
 
     def __init__(self) -> None:
         from .. import config  # noqa: F401 - ensure .env loaded for standalone use
@@ -86,15 +86,10 @@ class LLMService:
         providers = []
         if self.gemini_key:
             providers.append((f"gemini:{self.gemini_model}", self._generate_gemini))
-            if self.ollama_enabled:
-                providers.append((f"ollama:{self.ollama_model}", self._generate_ollama))
-            if self.base_url:
-                providers.append((f"openai-compatible:{self.compat_model}", self._generate_compatible))
-        else:
-            if self.base_url:
-                providers.append((f"openai-compatible:{self.compat_model}", self._generate_compatible))
-            if self.ollama_enabled:
-                providers.append((f"ollama:{self.ollama_model}", self._generate_ollama))
+        if self.base_url:
+            providers.append((f"openai-compatible:{self.compat_model}", self._generate_compatible))
+        if self.ollama_enabled:
+            providers.append((f"ollama:{self.ollama_model}", self._generate_ollama))
 
         for provider, generate in providers:
             try:
@@ -139,7 +134,7 @@ class LLMService:
             payload = {
                 "model": self.ollama_model,
                 "messages": [
-                    {"role": "system", "content": "Tu es TESTORA, agent IA d'assurance qualité logicielle. Réponds en JSON valide quand demandé."},
+                    {"role": "system", "content": "Tu es TESTORA, agent IA d'assurance qualité logicielle. Réponds EXCLUSIVEMENT en français et en JSON valide quand demandé."},
                     {"role": "user", "content": prompt},
                 ],
                 "stream": False,
@@ -169,7 +164,7 @@ class LLMService:
             payload = {
                 "model": self.compat_model,
                 "messages": [
-                    {"role": "system", "content": "Tu es TESTORA, agent IA d'assurance qualité logicielle. Réponds en JSON valide quand demandé."},
+                    {"role": "system", "content": "Tu es TESTORA, agent IA d'assurance qualité logicielle. Réponds EXCLUSIVEMENT en français et en JSON valide quand demandé."},
                     {"role": "user", "content": prompt},
                 ],
                 "temperature": 0.2,

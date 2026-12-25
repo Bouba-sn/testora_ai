@@ -5,8 +5,14 @@ from ..services.code_intel import analyze_python_project
 from ..db import get_db
 from .. import models, schemas
 from ..services.diagnostic import find_similar_memories, diagnose_freeform
+from ..services.patcher import propose_and_verify_patch
+from ..services.auth import require_project_access
 
-router = APIRouter(prefix="/projects/{project_id}", tags=["diagnostics"])
+router = APIRouter(
+    prefix="/projects/{project_id}",
+    tags=["diagnostics"],
+    dependencies=[Depends(require_project_access)],
+)
 
 
 @router.get("/anomalies", response_model=List[schemas.AnomalyOut])
@@ -87,6 +93,31 @@ async def diagnose_project_automatically(
         "scanned_files_count": len(analysis["python_files"]),
         "anomalies": anomalies,
     }
+
+
+@router.post("/anomalies/{anomaly_id}/propose-fix")
+async def propose_fix_for_anomaly(
+    project_id: int,
+    anomaly_id: int,
+    payload: Optional[schemas.ProposeFixRequest] = None,
+    db: Session = Depends(get_db),
+):
+    """Propose a patch for an anomaly, test it on an isolated copy, and report before/after proof."""
+    project = db.get(models.Project, project_id)
+    if not project:
+        raise HTTPException(404, "Projet introuvable")
+    anomaly = db.query(models.Anomaly).filter(
+        models.Anomaly.id == anomaly_id, models.Anomaly.project_id == project_id
+    ).first()
+    if not anomaly:
+        raise HTTPException(404, "Anomalie introuvable")
+    return await propose_and_verify_patch(
+        db,
+        project,
+        anomaly,
+        patched_code=payload.patched_code if payload else None,
+        target_file_rel=payload.target_file if payload else "",
+    )
 
 
 @router.get("/memory", response_model=List[schemas.MemoryOut])

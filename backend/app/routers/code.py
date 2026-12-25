@@ -4,15 +4,27 @@ from pathlib import Path
 from ..db import get_db
 from .. import models, schemas
 from ..services.code_intel import analyze_project
+from ..services.auth import require_project_access
 
-router = APIRouter(prefix="/projects/{project_id}", tags=["code"])
+router = APIRouter(
+    prefix="/projects/{project_id}",
+    tags=["code"],
+    dependencies=[Depends(require_project_access)],
+)
 
 @router.get("/code/analyze")
 def analyze_code(project_id: int, path: str = None, db: Session = Depends(get_db)):
     project = db.get(models.Project, project_id)
     if not project:
         raise HTTPException(404, "Projet introuvable")
-    target = path or project.source_path
+    if path:
+        if not project.source_path:
+            raise HTTPException(400, "Aucun chemin source configuré pour ce projet")
+        if not Path(path).resolve().is_relative_to(Path(project.source_path).resolve()):
+            raise HTTPException(403, "Chemin hors du source_path du projet non autorisé")
+        target = path
+    else:
+        target = project.source_path
     if not target:
         raise HTTPException(400, "Aucun chemin source. Renseignez source_path du projet ou passez ?path=")
     result = analyze_project(target)

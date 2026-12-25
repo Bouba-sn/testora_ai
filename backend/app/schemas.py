@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, ConfigDict
-from typing import List, Optional, Any
+from typing import List, Optional, Any, Literal
 from datetime import datetime, timezone
 
 
@@ -15,6 +15,43 @@ class ProjectOut(BaseModel):
     description: str
     source_path: str
     created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AuthRegisterRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=12, max_length=256)
+    password_confirmation: str = Field(min_length=12, max_length=256)
+
+
+class AuthLoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class AuthEmailRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+
+
+class AuthTokenRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=256)
+
+
+class AuthPasswordResetRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=256)
+    password: str = Field(min_length=12, max_length=256)
+
+
+class AuthGoogleExchangeRequest(BaseModel):
+    code: str = Field(min_length=20, max_length=256)
+    client: Literal["web", "extension"]
+
+
+class AuthUserOut(BaseModel):
+    id: int
+    email: str
+    email_verified: bool
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -154,3 +191,8 @@ class FreeDiagnoseRequest(BaseModel):
 
 class AutomaticDiagnoseRequest(BaseModel):
     source: str = ""
+
+
+class ProposeFixRequest(BaseModel):
+    patched_code: Optional[str] = None
+    target_file: str = ""

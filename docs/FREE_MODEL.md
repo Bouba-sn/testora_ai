@@ -45,26 +45,34 @@ OLLAMA_MODEL=llama3.2
 
 Cette configuration peut coexister avec `GEMINI_API_KEY`: Gemini est essayé en premier et Ollama sert de repli. Sans clé Gemini, le fournisseur compatible OpenAI est essayé avant Ollama. Si le backend lui-même tourne dans un conteneur, utiliser `http://host.docker.internal:11434` pour joindre Ollama sur l'hôte. `/health` ne teste pas le service; vérifiez `active_provider` après une demande.
 
-## Option 3 — OpenRouter (modèles `:free`) ou Groq (palier gratuit)
+## Option 3 (recommandée pour un modèle externe gratuit) — OpenRouter
 
 TESTORA accepte tout point de terminaison compatible OpenAI (`/chat/completions`).
+OpenRouter propose des modèles gratuits, mais leur disponibilité et leurs limites peuvent changer. Il faut créer un compte et une clé API; TESTORA ne contient pas de clé partagée.
 
-Exemple OpenRouter :
+1. Créer une clé sur https://openrouter.ai/keys.
+2. Choisir un modèle gratuit sur https://openrouter.ai/models?free=true et copier son identifiant exact (avec `:free` si indiqué).
+3. Dans `backend/.env`, désactiver Gemini pour utiliser OpenRouter en premier et configurer :
 
 ```env
 GEMINI_API_KEY=
 TESTORA_LLM_BASE_URL=https://openrouter.ai/api/v1
-TESTORA_LLM_API_KEY=sk-or-v1-...
-TESTORA_LLM_MODEL=<un-modele-avec-suffixe-:free>
+TESTORA_LLM_API_KEY=sk-or-v1-votre_cle
+TESTORA_LLM_MODEL=identifiant-exact-du-modele:free
 ```
 
-Exemple Groq :
+Redémarrer le backend, puis ouvrir **Paramètres → Tester la disponibilité**. Une réponse réussie doit afficher le modèle externe comme fournisseur actif. Les requêtes d'analyse et de chat utilisent le même fournisseur.
+
+Si le modèle gratuit choisi devient indisponible ou atteint sa limite, TESTORA essaie le repli configuré (Ollama par défaut), puis son moteur local. L'état et les erreurs expurgées sont affichés dans **Paramètres** et dans les réponses du chat.
+
+### Autre option : Groq (forfait gratuit limité)
+
+Pour utiliser uniquement Groq, laissez `GEMINI_API_KEY` vide. Pour le repli automatique Gemini → Groq, gardez la clé Gemini configurée et ajoutez les variables Groq ci-dessous.
 
 ```env
-GEMINI_API_KEY=
 TESTORA_LLM_BASE_URL=https://api.groq.com/openai/v1
 TESTORA_LLM_API_KEY=gsk_...
-TESTORA_LLM_MODEL=llama-3.3-70b-versatile
+TESTORA_LLM_MODEL=openai/gpt-oss-20b
 ```
 
 ## Variables de configuration
@@ -73,11 +81,11 @@ TESTORA_LLM_MODEL=llama-3.3-70b-versatile
 | --- | --- | --- |
 | `GEMINI_API_KEY` | Clé gratuite Google AI Studio | vide |
 | `GEMINI_MODEL` | Modèle Gemini | `gemini-3.5-flash-lite` |
-| `TESTORA_LLM_BASE_URL` | URL OpenAI-compatible (Ollama / OpenRouter / Groq / LM Studio) | vide |
+| `TESTORA_LLM_BASE_URL` | URL OpenAI-compatible (OpenRouter / Groq / LM Studio / Ollama) | vide |
 | `TESTORA_LLM_API_KEY` | Clé du fournisseur compatible (facultatif pour Ollama) | vide |
 | `TESTORA_LLM_MODEL` | Nom du modèle compatible | `llama3.2` |
 
-Priorité si Gemini est configuré : Gemini → Ollama (si activé) → fournisseur compatible (si configuré) → moteur heuristique local. Sans Gemini : fournisseur compatible → Ollama → moteur heuristique local.
+Ordre de repli : Gemini → fournisseur compatible (Groq/OpenRouter) → Ollama (si activé) → moteur heuristique local. Le premier fournisseur qui répond est utilisé; les suivants ne sont appelés qu'en cas d'échec ou de limite. Sans Gemini, le fournisseur compatible est essayé en premier. Pour utiliser Groq ou OpenRouter en principal, laissez `GEMINI_API_KEY` vide.
 Le fichier `.env` est chargé automatiquement au démarrage du backend (`backend/.env` puis `.env` à la racine). Les variables déjà présentes dans l'environnement du shell restent prioritaires.
 
 ## Bonnes pratiques

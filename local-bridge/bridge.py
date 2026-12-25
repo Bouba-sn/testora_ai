@@ -37,7 +37,7 @@ def _is_allowed(path: str) -> bool:
         # safe default: deny until configured
         return False
     p = Path(path).resolve()
-    return any(p == root or root in p.parents for root in ALLOW_ROOTS)
+    return any(p.is_relative_to(root) for root in ALLOW_ROOTS)
 
 
 class ReadFileReq(BaseModel):
@@ -57,6 +57,7 @@ class ProxyReq(BaseModel):
     path: str
     body: Optional[dict] = None
     token: Optional[str] = None
+    authorization: Optional[str] = None
 
 
 @app.get("/health")
@@ -87,9 +88,13 @@ def run_pytest(req: RunPytestReq):
     cwd = req.cwd or str(Path(req.path).parent)
     if not _is_allowed(cwd):
         raise HTTPException(403, "CWD non autorisé")
+    runtime_env = {"path", "systemroot", "windir", "temp", "tmp", "pathext"}
+    env = {k: v for k, v in os.environ.items() if k.lower() in runtime_env}
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     cmd = [sys.executable, "-m", "pytest", req.path, "-q"]
     try:
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=req.timeout_s)
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=req.timeout_s, env=env)
     except subprocess.TimeoutExpired:
         raise HTTPException(504, "Timeout exécution tests")
     return {"command": " ".join(cmd), "code": proc.returncode, "stdout": proc.stdout[-15000:], "stderr": proc.stderr[-15000:]}
@@ -101,8 +106,9 @@ async def proxy(req: ProxyReq):
     if not req.path.startswith("/"):
         raise HTTPException(400, "Chemin invalide")
     url = f"{API_URL}{req.path}"
+    headers = {"Authorization": req.authorization} if req.authorization else {}
     async with httpx.AsyncClient(timeout=60) as client:
-        r = await client.request(req.method.upper(), url, json=req.body)
+        r = await client.request(req.method.upper(), url, json=req.body, headers=headers)
     return {"status_code": r.status_code, "body": r.json() if r.headers.get("content-type","" ).startswith("application/json") else r.text}
 
 

@@ -9,8 +9,13 @@ import zipfile
 
 from ..db import get_db
 from .. import models, schemas
+from ..services.auth import get_current_user, require_project_access
 
-router = APIRouter(prefix="/projects", tags=["projects"])
+router = APIRouter(
+    prefix="/projects",
+    tags=["projects"],
+    dependencies=[Depends(require_project_access)],
+)
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 80 * 1024 * 1024
@@ -42,6 +47,7 @@ async def upload_project(
     file: UploadFile = File(...),
     name: str = Form(""),
     description: str = Form(""),
+    user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Import a project from a .zip archive into the dedicated TESTORA workspace."""
@@ -98,7 +104,12 @@ async def upload_project(
         raise HTTPException(400, "Nom du projet requis")
 
     workspace = Path(os.getenv("TESTORA_WORKSPACE", "./workspace"))
-    p = models.Project(name=project_name, description=(description or "").strip(), source_path="")
+    p = models.Project(
+        owner_id=user.id,
+        name=project_name,
+        description=(description or "").strip(),
+        source_path="",
+    )
     db.add(p)
     db.commit()
     db.refresh(p)
@@ -112,10 +123,7 @@ async def upload_project(
             for info, rel in safe_entries:
                 relative_path = Path(*rel.parts[1:]) if strip_root else rel
                 target = (resolved_dest / relative_path).resolve()
-                try:
-                    if os.path.commonpath((str(resolved_dest), str(target))) != str(resolved_dest):
-                        continue
-                except ValueError:
+                if not target.is_relative_to(resolved_dest):
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(info) as src, open(target, "wb") as out:
@@ -145,16 +153,27 @@ async def upload_project(
 
 
 @router.post("", response_model=schemas.ProjectOut)
-def create_project(payload: schemas.ProjectCreate, db: Session = Depends(get_db)):
-    p = models.Project(name=payload.name.strip(), description=payload.description.strip(), source_path=payload.source_path.strip())
+def create_project(
+    payload: schemas.ProjectCreate,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    p = models.Project(
+        owner_id=user.id,
+        name=payload.name.strip(),
+        description=payload.description.strip(),
+        source_path=payload.source_path.strip(),
+    )
     db.add(p)
     db.commit()
     db.refresh(p)
     return p
 
 @router.get("", response_model=List[schemas.ProjectOut])
-def list_projects(db: Session = Depends(get_db)):
-    return db.query(models.Project).order_by(models.Project.created_at.desc()).all()
+def list_projects(user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return db.query(models.Project).filter(
+        models.Project.owner_id == user.id
+    ).order_by(models.Project.created_at.desc()).all()
 
 @router.get("/{project_id}", response_model=schemas.ProjectOut)
 def get_project(project_id: int, db: Session = Depends(get_db)):
@@ -173,12 +192,18 @@ def project_summary(project_id: int, db: Session = Depends(get_db)):
     runs = db.query(models.TestRun).filter(models.TestRun.project_id == project_id).all()
     anomalies = db.query(models.Anomaly).filter(models.Anomaly.project_id == project_id).all()
     memories = db.query(models.MemoryEntry).filter(models.MemoryEntry.project_id == project_id).all()
-    covered_req_ids = {t.requirement_req_id for t in tests if t.requirement_req_id}
+    from .tests import compute_requirement_coverage
+
+    cov = compute_requirement_coverage(reqs, tests)
     return {
         "project": {"id": p.id, "name": p.name, "source_path": p.source_path},
         "counts": {
-            "requirements": len(reqs),
-            "requirements_covered": len([r for r in reqs if r.req_id in covered_req_ids]),
+            "requirements": cov["total"],
+            "requirements_covered": cov["linked"],
+            "requirements_verified": cov["verified"],
+            "requirements_failed": cov["failed"],
+            "requirements_unverified": cov["unverified"],
+            "verified_coverage_percent": cov["verified_coverage_percent"],
             "tests": len(tests),
             "runs": len(runs),
             "anomalies_open": len([a for a in anomalies if a.status == "open"]),

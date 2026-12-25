@@ -12,7 +12,17 @@ async def diagnose_failures(db: Session, project: models.Project, run: models.Te
     anomalies: List[models.Anomaly] = []
     for f in failures:
         msg = f.get("raw_message") or f.get("message") or "Échec de test"
-        diag = await orchestrator.diagnose(msg, context=f"test={f.get('test_name')} file={f.get('file_path')}")
+        similar = find_similar_memories(db, project.id, msg, limit=2)
+        mem_hint = ""
+        if similar:
+            top = similar[0]
+            known = top.validated_solution if top.is_validated else top.proposed_solution
+            label = "solution validée" if top.is_validated else "piste précédente"
+            mem_hint = f" mémoire({label}): {known[:300]}"
+        diag = await orchestrator.diagnose(
+            msg,
+            context=f"test={f.get('test_name')} file={f.get('file_path')}{mem_hint}",
+        )
         anomaly = models.Anomaly(
             project_id=project.id,
             run_id=run.id,
@@ -50,7 +60,14 @@ async def diagnose_freeform(
 ) -> models.Anomaly:
     """Diagnose any error/log from any technology (not limited to Pytest)."""
     orchestrator = AIOrchestrator()
-    diag = await orchestrator.diagnose(message, context=f"technology={technology} source={source} file={file_path}")
+    similar = find_similar_memories(db, project.id, message, limit=2)
+    mem_hint = ""
+    if similar:
+        top = similar[0]
+        known = top.validated_solution if top.is_validated else top.proposed_solution
+        label = "solution validée" if top.is_validated else "piste précédente"
+        mem_hint = f" mémoire({label}): {known[:300]}"
+    diag = await orchestrator.diagnose(message, context=f"technology={technology} source={source} file={file_path}{mem_hint}")
     lang = str((technology or "").strip() or diag.get("technology") or detect_technology(message)).strip().lower()
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     anomaly = models.Anomaly(

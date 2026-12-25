@@ -9,6 +9,11 @@ class ProjectCreate(BaseModel):
     source_path: str = ""
 
 
+class ProjectUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+
+
 class ProjectOut(BaseModel):
     id: int
     name: str

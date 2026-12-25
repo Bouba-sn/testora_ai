@@ -1,7 +1,8 @@
 {
   "name": "testora-ide",
   "displayName": "TESTORA",
-  "description": "TESTORA - Agent IA d'assurance qualité logicielle (VS Code / VSCodium)",
+  "description": "Agent IA d'assurance qualité logicielle qui génère de vrais tests exécutables à partir de vos exigences, diagnostique en français et prouve ses correctifs sur copie isolée.",
+  "icon": "icon.png",
   "version": "0.1.0",
   "publisher": "testora",
   "repository": "https://github.com/Bouba-sn/testora_ai",
@@ -11,6 +12,7 @@
   },
   "files": [
     "dist/extension.js",
+    "icon.png",
     "README.md",
     "LICENSE"
   ],

@@ -230,3 +230,44 @@ def test_code_analyze_rejects_path_outside_project(tmp_path):
     pid = r.json()["id"]
     blocked = client.get(f"/projects/{pid}/code/analyze", params={"path": str(other_dir)})
     assert blocked.status_code == 403
+
+
+def test_source_path_blocked_in_multi_user_mode_and_project_rename_delete(monkeypatch, tmp_path):
+    # Multi-user mode blocks arbitrary local source_path creation
+    monkeypatch.setenv("AUTH_LOCAL_MODE", "false")
+    monkeypatch.delenv("TESTORA_ALLOW_SOURCE_ROOTS", raising=False)
+    blocked = client.post("/projects", json={"name": "EvilPath", "source_path": str(tmp_path)})
+    assert blocked.status_code == 403
+
+    # Allowlisted root works even in multi-user mode
+    allowed_dir = tmp_path / "allowed"
+    allowed_dir.mkdir()
+    monkeypatch.setenv("TESTORA_ALLOW_SOURCE_ROOTS", str(allowed_dir))
+    ok = client.post("/projects", json={"name": "AllowedPath", "source_path": str(allowed_dir)})
+    assert ok.status_code == 200, ok.text
+    pid = ok.json()["id"]
+
+    # Rename & delete project
+    renamed = client.patch(f"/projects/{pid}", json={"name": "RenamedProject"})
+    assert renamed.status_code == 200 and renamed.json()["name"] == "RenamedProject"
+    deleted = client.delete(f"/projects/{pid}")
+    assert deleted.status_code == 200 and deleted.json()["deleted"] is True
+    assert client.get(f"/projects/{pid}").status_code == 404
+
+
+def test_rate_limiter_returns_429_when_limit_exceeded(monkeypatch):
+    from fastapi import HTTPException
+    from app.services.rate_limit import enforce_rate_limit, reset_rate_limits
+
+    reset_rate_limits()
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
+    fake_req = SimpleNamespace(headers={}, client=SimpleNamespace(host="10.0.0.1"))
+    enforce_rate_limit(fake_req, "unit-scope", max_requests=2, window_s=60)
+    enforce_rate_limit(fake_req, "unit-scope", max_requests=2, window_s=60)
+    try:
+        enforce_rate_limit(fake_req, "unit-scope", max_requests=2, window_s=60)
+        assert False, "Expected HTTP 429"
+    except HTTPException as exc:
+        assert exc.status_code == 429
+    finally:
+        reset_rate_limits()

@@ -6,13 +6,14 @@ from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import models, schemas
 from ..db import get_db
+from ..services.rate_limit import enforce_rate_limit
 from ..services.auth import (
     EmailDeliveryError,
     claim_legacy_projects,
@@ -56,7 +57,8 @@ def _send_verification_email(db: Session, user: models.User) -> None:
 
 
 @router.post("/register")
-def register(payload: schemas.AuthRegisterRequest, db: Session = Depends(get_db)):
+def register(request: Request, payload: schemas.AuthRegisterRequest, db: Session = Depends(get_db)):
+    enforce_rate_limit(request, "auth-register", max_requests=20, window_s=60)
     email = normalize_email(payload.email)
     if payload.password != payload.password_confirmation:
         raise HTTPException(422, "Les mots de passe ne correspondent pas.")
@@ -97,7 +99,8 @@ def register(payload: schemas.AuthRegisterRequest, db: Session = Depends(get_db)
 
 
 @router.post("/login")
-def login(payload: schemas.AuthLoginRequest, db: Session = Depends(get_db)):
+def login(request: Request, payload: schemas.AuthLoginRequest, db: Session = Depends(get_db)):
+    enforce_rate_limit(request, "auth-login", max_requests=25, window_s=60)
     email = normalize_email(payload.email)
     user = db.query(models.User).filter(models.User.email == email).first()
     if not user or not user.password_hash:
@@ -151,7 +154,8 @@ def verify_email(payload: schemas.AuthTokenRequest, db: Session = Depends(get_db
 
 
 @router.post("/verification/resend")
-def resend_verification(payload: schemas.AuthEmailRequest, db: Session = Depends(get_db)):
+def resend_verification(request: Request, payload: schemas.AuthEmailRequest, db: Session = Depends(get_db)):
+    enforce_rate_limit(request, "auth-resend", max_requests=10, window_s=60)
     email = normalize_email(payload.email)
     user = db.query(models.User).filter(models.User.email == email).first()
     if user and not user.email_verified:
@@ -163,7 +167,8 @@ def resend_verification(payload: schemas.AuthEmailRequest, db: Session = Depends
 
 
 @router.post("/password/forgot")
-def forgot_password(payload: schemas.AuthEmailRequest, db: Session = Depends(get_db)):
+def forgot_password(request: Request, payload: schemas.AuthEmailRequest, db: Session = Depends(get_db)):
+    enforce_rate_limit(request, "auth-forgot", max_requests=10, window_s=60)
     email = normalize_email(payload.email)
     query = db.query(models.User).filter(models.User.email == email)
     local_mode = local_auth_enabled()

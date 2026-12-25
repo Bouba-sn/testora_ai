@@ -87,6 +87,25 @@ def _correct_unverified_memory():
 
 _correct_unverified_memory()
 
+
+def _purge_expired_auth_records():
+    """Remove expired authentication sessions, tokens, OAuth states, and handoffs."""
+    from .services.auth import utcnow
+
+    now = utcnow()
+    db = SessionLocal()
+    try:
+        db.query(models.AuthSession).filter(models.AuthSession.expires_at <= now).delete(synchronize_session=False)
+        db.query(models.AuthActionToken).filter(models.AuthActionToken.expires_at <= now).delete(synchronize_session=False)
+        db.query(models.AuthOAuthState).filter(models.AuthOAuthState.expires_at <= now).delete(synchronize_session=False)
+        db.query(models.AuthHandoff).filter(models.AuthHandoff.expires_at <= now).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
+
+
+_purge_expired_auth_records()
+
 app = FastAPI(title="TESTORA API", version="0.1.0", description="Agent IA d'assurance qualité logicielle autonome")
 
 _default_origins = ["http://localhost:3000", "http://127.0.0.1:3000", "vscode-webview://*"]

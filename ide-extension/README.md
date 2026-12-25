@@ -1,44 +1,29 @@
-# TESTORA pour VS Code
+# TESTORA — Agent IA d'assurance qualité logicielle
 
-L'extension fournit un panneau assistant, des commandes TESTORA et des diagnostics dans l'éditeur. Elle communique avec le backend local ; la clé Gemini se configure uniquement dans `backend/.env`.
+**Codez avec confiance. Testez avec intelligence.**
 
-## Installer
+TESTORA part de vos **exigences** (cahier des charges) plutôt que de recopier votre code, afin de détecter les vrais défauts et d'éviter les faux « tout va bien ».
 
-Une fois publiée, l'extension pourra être installée en recherchant **TESTORA** dans l'onglet Extensions de VS Code.
+## Fonctionnalités principales
+- **Analyse de fichier & de projet** : détection des erreurs de syntaxe, risques et fonctions non testées (AST Python) directement dans l'éditeur.
+- **Génération de vrais tests exécutables** : conçoit des tests `pytest` à partir des exigences et des signatures de fonctions seules (validation AST avant exécution).
+- **Exécution & couverture honnête en 3 états** : distingue clairement les exigences *vérifiées*, *en échec* et *non vérifiées*.
+- **Diagnostics en français** : explications claires des causes probables et recommandations exploitables.
+- **Correctifs prouvés sur copie isolée** : vérifie une correction avant/après sans jamais modifier votre projet original.
+- **Mémoire IA persistante** : capitalise les erreurs récurrentes et ne valide une solution qu'après preuve ou validation humaine.
+- **Assistant & cycle autonome** : pilotez analyse, génération, exécution, diagnostic et rapport qualité depuis le panneau latéral.
 
-Depuis ce dossier, exécuter :
+## Prérequis
+L'extension se connecte au moteur central TESTORA (configurable via `testora.apiUrl`, par défaut `http://127.0.0.1:8000`).
+- Démarrez le backend TESTORA localement ou pointez vers votre instance déployée.
+- Configurez `testora.projectId` (optionnel : sinon l'extension détecte le premier projet de votre compte).
 
-```bash
-npm install
-npm run compile
-npm run package
-```
-
-Installer ensuite `testora-ide-0.1.0.vsix` avec la commande :
-
-```bash
-code --install-extension testora-ide-0.1.0.vsix
-```
-
-On peut aussi utiliser la palette de commandes VS Code : **Extensions: Install from VSIX...**.
-
-## Configurer
-
-Le backend tourne sur l'ordinateur où VS Code est lancé. L'extension peut le démarrer et l'arrêter depuis la palette de commandes.
-
-1. Installer les dépendances du backend dans le dépôt TESTORA :
-
-   ```powershell
-   cd backend
-   py -3 -m venv .venv
-   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-   ```
-
-2. Dans les paramètres VS Code, définir `testora.backendPath` sur le dossier `backend` (celui qui contient `app/main.py`). Si le dépôt TESTORA est ouvert comme workspace, le dossier est détecté automatiquement.
-3. Laisser `testora.apiUrl` à `http://127.0.0.1:8000`. La palette de commandes propose **TESTORA: Démarrer le backend local** et **TESTORA: Arrêter le backend local**. Pour le démarrer à l'activation de TESTORA, activer `testora.autoStartBackend`.
-4. Configurer `backend/.env` si nécessaire. Docker est requis par défaut pour exécuter les tests isolés; pour du développement sur du code de confiance uniquement, `TESTORA_RUNNER_MODE=local` peut être configuré explicitement.
-5. Lancer **TESTORA: Ouvrir l'assistant**, puis se connecter ou créer un compte. Google nécessite la configuration OAuth décrite dans `../docs/AUTHENTICATION.md`.
-
-Le processus démarré par l'extension est arrêté à la fermeture de VS Code. Un backend déjà démarré n'est pas dupliqué ni arrêté par l'extension. Le jeton de session reste dans le stockage sécurisé de VS Code.
-
-Pour modifier ou déboguer l'extension, ouvrir `ide-extension/` dans VS Code et lancer **Run TESTORA Extension** (F5).
+## Commandes disponibles
+- `TESTORA: Ouvrir l'assistant`
+- `TESTORA: Cycle autonome complet`
+- `TESTORA: Analyser le fichier` / `Analyser le projet`
+- `TESTORA: Générer des tests` / `Exécuter les tests`
+- `TESTORA: Diagnostiquer les erreurs`
+- `TESTORA: Consulter la mémoire`
+- `TESTORA: Générer un rapport`
+- `TESTORA: Synchroniser le projet`

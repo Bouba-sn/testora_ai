@@ -9,7 +9,7 @@ import zipfile
 
 from ..db import get_db
 from .. import models, schemas
-from ..services.auth import get_current_user, require_project_access
+from ..services.auth import claim_legacy_projects, get_current_user, local_auth_enabled, require_project_access
 
 router = APIRouter(
     prefix="/projects",
@@ -152,22 +152,83 @@ async def upload_project(
     return p
 
 
+def _validate_source_path(raw_path: str) -> str:
+    """Block arbitrary server paths unless in local dev mode or explicitly allowlisted."""
+    cleaned = (raw_path or "").strip()
+    if not cleaned:
+        return ""
+    allow_roots_raw = os.getenv("TESTORA_ALLOW_SOURCE_ROOTS", "").strip()
+    if allow_roots_raw:
+        roots = [Path(p).resolve() for p in allow_roots_raw.split(";") if p.strip()]
+        target = Path(cleaned).resolve()
+        if not any(target.is_relative_to(root) for root in roots):
+            raise HTTPException(
+                403,
+                "Chemin source refusé : hors des répertoires autorisés (TESTORA_ALLOW_SOURCE_ROOTS).",
+            )
+        return str(target)
+    if not local_auth_enabled():
+        raise HTTPException(
+            403,
+            "En mode multi-utilisateurs, importez une archive .zip (ou configurez TESTORA_ALLOW_SOURCE_ROOTS).",
+        )
+    return cleaned
+
+
 @router.post("", response_model=schemas.ProjectOut)
 def create_project(
     payload: schemas.ProjectCreate,
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    validated_path = _validate_source_path(payload.source_path)
     p = models.Project(
         owner_id=user.id,
         name=payload.name.strip(),
         description=payload.description.strip(),
-        source_path=payload.source_path.strip(),
+        source_path=validated_path,
     )
     db.add(p)
     db.commit()
     db.refresh(p)
     return p
+
+
+@router.patch("/{project_id}", response_model=schemas.ProjectOut)
+def update_project(
+    project_id: int,
+    payload: schemas.ProjectUpdate,
+    db: Session = Depends(get_db),
+):
+    p = db.get(models.Project, project_id)
+    if not p:
+        raise HTTPException(404, "Projet introuvable")
+    if payload.name is not None:
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(422, "Le nom du projet ne peut pas être vide.")
+        p.name = name[:80]
+    if payload.description is not None:
+        p.description = payload.description.strip()
+    db.add(p)
+    db.commit()
+    db.refresh(p)
+    return p
+
+
+@router.delete("/{project_id}")
+def delete_project(
+    project_id: int,
+    db: Session = Depends(get_db),
+):
+    p = db.get(models.Project, project_id)
+    if not p:
+        raise HTTPException(404, "Projet introuvable")
+    # Clean anomalies attached directly by project_id before deleting the project.
+    db.query(models.Anomaly).filter(models.Anomaly.project_id == project_id).delete(synchronize_session=False)
+    db.delete(p)
+    db.commit()
+    return {"deleted": True, "id": project_id}
 
 @router.get("", response_model=List[schemas.ProjectOut])
 def list_projects(user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):

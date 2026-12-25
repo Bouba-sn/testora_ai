@@ -16,7 +16,38 @@ export default function ProjectsPage() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingName, setEditingName] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const renameProject = async (id: number) => {
+    const trimmed = editingName.trim();
+    if (!trimmed) return;
+    setErr(""); setMsg(""); setBusy(true);
+    try {
+      await api(`/projects/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: trimmed }),
+      });
+      setEditingId(null);
+      setEditingName("");
+      setMsg(`Projet renommé en « ${trimmed} ».`);
+      await reloadProjects();
+    } catch (e: any) { setErr(String(e.message || e)); }
+    finally { setBusy(false); }
+  };
+
+  const removeProject = async (id: number, label: string) => {
+    if (typeof window !== "undefined" && !window.confirm(`Supprimer définitivement le projet « ${label} » ?`)) return;
+    setErr(""); setMsg(""); setBusy(true);
+    try {
+      await api(`/projects/${id}`, { method: "DELETE" });
+      if (projectId === id) setProjectId("");
+      setMsg(`Projet « ${label} » supprimé.`);
+      await reloadProjects();
+    } catch (e: any) { setErr(String(e.message || e)); }
+    finally { setBusy(false); }
+  };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -133,14 +164,48 @@ export default function ProjectsPage() {
                   {projects.map((p) => (
                     <tr key={p.id} style={p.id === projectId ? { background: "rgba(67,224,150,.07)" } : undefined}>
                       <td>
-                        <div style={{ fontWeight: 650 }}>{p.name}</div>
-                        {p.description && <div className="small muted" style={{ marginTop: 3 }}>{p.description}</div>}
+                        {editingId === p.id ? (
+                          <div className="row" style={{ gap: 6 }}>
+                            <input
+                              value={editingName}
+                              onChange={(e) => setEditingName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") renameProject(p.id);
+                                if (e.key === "Escape") setEditingId(null);
+                              }}
+                              style={{ padding: "6px 10px", fontSize: 13 }}
+                            />
+                            <button className="sm" onClick={() => renameProject(p.id)} disabled={busy || !editingName.trim()}>OK</button>
+                            <button className="secondary sm" onClick={() => setEditingId(null)}>Annuler</button>
+                          </div>
+                        ) : (
+                          <>
+                            <div style={{ fontWeight: 650 }}>{p.name}</div>
+                            {p.description && <div className="small muted" style={{ marginTop: 3 }}>{p.description}</div>}
+                          </>
+                        )}
                       </td>
-                      <td className="small muted">{new Date(p.created_at).toLocaleDateString()}</td>
+                      <td className="small muted">{new Date(p.created_at).toLocaleDateString("fr-FR")}</td>
                       <td style={{ textAlign: "right" }}>
-                        {p.id === projectId
-                          ? <Badge tone="ok"><Icon.check size={12} /> actif</Badge>
-                          : <button className="secondary sm" onClick={() => setProjectId(p.id)}>Sélectionner</button>}
+                        <div className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
+                          {p.id === projectId
+                            ? <Badge tone="ok"><Icon.check size={12} /> actif</Badge>
+                            : <button className="secondary sm" onClick={() => setProjectId(p.id)}>Sélectionner</button>}
+                          <button
+                            className="secondary sm"
+                            onClick={() => { setEditingId(p.id); setEditingName(p.name); }}
+                            disabled={busy}
+                          >
+                            Renommer
+                          </button>
+                          <button
+                            className="danger sm"
+                            onClick={() => removeProject(p.id, p.name)}
+                            disabled={busy}
+                          >
+                            Supprimer
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

@@ -1,20 +1,23 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from ..db import get_db
 from .. import models, schemas
 from ..services.llm import AIOrchestrator
 from ..services.autonomous import execute_intents, format_actions_summary, run_agent_loop
 from ..services.auth import get_current_user
+from ..services.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
 @router.post("")
 async def chat(
+    request: Request,
     payload: schemas.ChatRequest,
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    enforce_rate_limit(request, "chat", max_requests=40, window_s=60)
     project = None
     project_summary = None
     if payload.project_id:

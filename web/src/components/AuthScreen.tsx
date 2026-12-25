@@ -207,8 +207,9 @@ export default function AuthScreen({ onAuthenticated }: { onAuthenticated: (user
   return (
     <main className="auth-screen">
       <section className="auth-card">
-        <div className="auth-brand">TEST<span>ORA</span></div>
-        <p className="auth-subtitle">Codez avec confiance. Testez avec intelligence.</p>
+        <div className="auth-logo-wrap">
+          <img src="/testora-logo.png" alt="TESTORA" className="auth-logo" />
+        </div>
         <h1>{pathname === "/auth/callback" || pathname === "/auth/verify" ? "Connexion sécurisée" : title}</h1>
 
         {busy && (pathname === "/auth/callback" || pathname === "/auth/verify") ? (

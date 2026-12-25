@@ -160,7 +160,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       <div className="shell">
         <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
           <div className="brand-wrap">
-            <div className="brand-mark"><Icon.logo size={22} /></div>
+            <div className="brand-mark"><img src="/testora-logo.png" alt="TESTORA" className="brand-logo-img" /></div>
             <div>
               <div className="brand-title">TEST<span>ORA</span></div>
               <div className="brand-sub">Quality Assurance Agent</div>

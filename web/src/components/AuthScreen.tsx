@@ -2,11 +2,38 @@
 
 import React, { FormEvent, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { API_BASE, api, setAuthToken } from "../lib/api";
+import { API_BASE, api, getAuthToken, setAuthToken } from "../lib/api";
 
 type AuthUser = { id: number; email: string; email_verified: boolean };
 type AuthResponse = { access_token: string; user: AuthUser };
+type HandoffResponse = { redirect_url: string; expires_in_seconds: number };
 type Mode = "login" | "register" | "forgot" | "reset";
+
+const EXT_AUTH_KEY = "testora.extensionAuth";
+const EXT_SCHEME_KEY = "testora.extensionScheme";
+const ALLOWED_SCHEMES = new Set(["vscode", "vscode-insiders", "vscodium", "cursor"]);
+
+function readExtensionIntent(): { isExt: boolean; scheme: string } {
+  if (typeof window === "undefined") return { isExt: false, scheme: "vscode" };
+  const params = new URLSearchParams(window.location.search);
+  const clientParam = params.get("client");
+  const schemeParam = (params.get("scheme") || "").trim().toLowerCase();
+  if (clientParam === "extension") {
+    const scheme = ALLOWED_SCHEMES.has(schemeParam) ? schemeParam : "vscode";
+    window.sessionStorage.setItem(EXT_AUTH_KEY, "1");
+    window.sessionStorage.setItem(EXT_SCHEME_KEY, scheme);
+    return { isExt: true, scheme };
+  }
+  const stored = window.sessionStorage.getItem(EXT_AUTH_KEY) === "1";
+  const storedScheme = window.sessionStorage.getItem(EXT_SCHEME_KEY) || "vscode";
+  return { isExt: stored, scheme: ALLOWED_SCHEMES.has(storedScheme) ? storedScheme : "vscode" };
+}
+
+function clearExtensionIntent(): void {
+  if (typeof window === "undefined") return;
+  window.sessionStorage.removeItem(EXT_AUTH_KEY);
+  window.sessionStorage.removeItem(EXT_SCHEME_KEY);
+}
 type PasswordFieldProps = {
   label: string;
   value: string;
@@ -69,14 +96,49 @@ export default function AuthScreen({ onAuthenticated }: { onAuthenticated: (user
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [extRedirectUrl, setExtRedirectUrl] = useState("");
+
+  async function completeAuthRedirect(user: AuthUser, token: string): Promise<void> {
+    setAuthToken(token);
+    onAuthenticated(user);
+    const { isExt, scheme } = readExtensionIntent();
+    if (isExt) {
+      const handoff = await api<HandoffResponse>("/auth/extension/handoff", {
+        method: "POST",
+        body: JSON.stringify({ scheme }),
+      });
+      clearExtensionIntent();
+      setExtRedirectUrl(handoff.redirect_url);
+      setMessage("Connexion réussie. Redirection vers votre éditeur…");
+      window.location.assign(handoff.redirect_url);
+      return;
+    }
+    if (pathname?.startsWith("/auth/")) window.location.replace("/");
+  }
 
   useEffect(() => {
     if (pathname === "/auth/register") {
       setMode("register");
+      readExtensionIntent();
       return;
     }
     if (pathname === "/auth/login") {
       setMode("login");
+      const { isExt, scheme } = readExtensionIntent();
+      const existingToken = getAuthToken();
+      if (isExt && existingToken) {
+        setBusy(true);
+        api<AuthUser>("/auth/me")
+          .then(async (user) => {
+            await completeAuthRedirect(user, existingToken);
+          })
+          .catch(() => {
+            // Session expired or invalid — stay on login form
+            window.sessionStorage.setItem(EXT_AUTH_KEY, "1");
+            window.sessionStorage.setItem(EXT_SCHEME_KEY, scheme);
+          })
+          .finally(() => setBusy(false));
+      }
       return;
     }
     const params = new URLSearchParams(window.location.search);
@@ -108,9 +170,7 @@ export default function AuthScreen({ onAuthenticated }: { onAuthenticated: (user
             : "Le code de connexion Google est manquant.");
           return;
         }
-        setAuthToken(result.access_token);
-        onAuthenticated(result.user);
-        window.location.replace("/");
+        await completeAuthRedirect(result.user, result.access_token);
       } catch (reason) {
         setError(errorMessage(reason));
       } finally {
@@ -159,9 +219,7 @@ export default function AuthScreen({ onAuthenticated }: { onAuthenticated: (user
           body: JSON.stringify({ email, password, password_confirmation: passwordConfirmation }),
         });
         if (result.access_token && result.user) {
-          setAuthToken(result.access_token);
-          onAuthenticated(result.user);
-          if (pathname?.startsWith("/auth/")) window.location.replace("/");
+          await completeAuthRedirect(result.user, result.access_token);
         } else {
           setMessage(result.message || "Consultez votre e-mail pour confirmer votre compte.");
           setMode("login");
@@ -172,9 +230,7 @@ export default function AuthScreen({ onAuthenticated }: { onAuthenticated: (user
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
-      setAuthToken(result.access_token);
-      onAuthenticated(result.user);
-      if (pathname?.startsWith("/auth/")) window.location.replace("/");
+      await completeAuthRedirect(result.user, result.access_token);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -212,7 +268,17 @@ export default function AuthScreen({ onAuthenticated }: { onAuthenticated: (user
         </div>
         <h1>{pathname === "/auth/callback" || pathname === "/auth/verify" ? "Connexion sécurisée" : title}</h1>
 
-        {busy && (pathname === "/auth/callback" || pathname === "/auth/verify") ? (
+        {extRedirectUrl ? (
+          <div>
+            <p className="auth-message" role="status">{message || "Connexion réussie. Redirection vers votre éditeur…"}</p>
+            <button className="auth-primary" type="button" onClick={() => window.location.assign(extRedirectUrl)}>
+              Ouvrir dans l’éditeur
+            </button>
+            <p className="auth-switch">
+              <button type="button" onClick={() => window.location.replace("/")}>Continuer sur le Web</button>
+            </p>
+          </div>
+        ) : busy && (pathname === "/auth/callback" || pathname === "/auth/verify") ? (
           <p className="auth-message">Vérification en cours…</p>
         ) : (
           <form onSubmit={submit}>
@@ -249,7 +315,7 @@ export default function AuthScreen({ onAuthenticated }: { onAuthenticated: (user
           </form>
         )}
 
-        {mode === "login" && (
+        {!extRedirectUrl && mode === "login" && (
           <>
             <button className="auth-google" type="button" onClick={() => window.location.assign(`${API_BASE}/auth/google/start?client=web`)}>
               Continuer avec Google
@@ -260,7 +326,7 @@ export default function AuthScreen({ onAuthenticated }: { onAuthenticated: (user
             </div>
           </>
         )}
-        {(mode === "login" || mode === "register") && (
+        {!extRedirectUrl && (mode === "login" || mode === "register") && (
           <p className="auth-switch">
             {mode === "login" ? "Pas encore de compte ?" : "Vous avez déjà un compte ?"}{" "}
             <button type="button" onClick={() => { setMode(mode === "login" ? "register" : "login"); setPasswordConfirmation(""); setError(""); setMessage(""); }}>
@@ -268,7 +334,7 @@ export default function AuthScreen({ onAuthenticated }: { onAuthenticated: (user
             </button>
           </p>
         )}
-        {(mode === "forgot" || mode === "reset") && (
+        {!extRedirectUrl && (mode === "forgot" || mode === "reset") && (
           <p className="auth-switch">
             <button type="button" onClick={() => { setMode("login"); setError(""); setMessage(""); }}>Retour à la connexion</button>
           </p>

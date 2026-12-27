@@ -402,3 +402,35 @@ def exchange_google_handoff(
         "expires_at": expires_at.isoformat() + "Z",
         "user": schemas.AuthUserOut.model_validate(user),
     }
+
+
+@router.post("/extension/handoff")
+def create_extension_handoff(
+    payload: schemas.AuthExtensionHandoffRequest | None = None,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not user.email_verified and not local_auth_enabled():
+        raise HTTPException(403, "Confirmez votre adresse e-mail avant de connecter l'extension.")
+    handoff_code = secrets.token_urlsafe(32)
+    db.add(models.AuthHandoff(
+        code_hash=hash_opaque_token(handoff_code),
+        user_id=user.id,
+        client="extension",
+        expires_at=utcnow() + timedelta(minutes=2),
+    ))
+    db.commit()
+    callback_url = os.getenv(
+        "AUTH_EXTENSION_CALLBACK_URI",
+        "vscode://testora.testora-ide/auth-callback",
+    )
+    parsed = urlparse(callback_url)
+    allowed_schemes = {"vscode", "vscode-insiders", "vscodium", "cursor"}
+    req_scheme = (payload.scheme or "").strip().lower() if payload else ""
+    scheme = req_scheme if req_scheme in allowed_schemes else parsed.scheme
+    query = dict(parse_qsl(parsed.query))
+    query["code"] = handoff_code
+    return {
+        "redirect_url": urlunparse(parsed._replace(scheme=scheme, query=urlencode(query))),
+        "expires_in_seconds": 120,
+    }

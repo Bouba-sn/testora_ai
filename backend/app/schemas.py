@@ -53,6 +53,10 @@ class AuthGoogleExchangeRequest(BaseModel):
     client: Literal["web", "extension"]
 
 
+class AuthExtensionHandoffRequest(BaseModel):
+    scheme: Optional[Literal["vscode", "vscode-insiders", "vscodium", "cursor"]] = None
+
+
 class AuthUserOut(BaseModel):
     id: int
     email: str

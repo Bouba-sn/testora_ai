@@ -119,6 +119,11 @@
           "default": "http://127.0.0.1:8000",
           "description": "URL du backend TESTORA"
         },
+        "testora.webUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:3000",
+          "description": "URL de l'interface web TESTORA utilisée pour l'authentification"
+        },
         "testora.projectId": {
           "type": "number",
           "default": 0,

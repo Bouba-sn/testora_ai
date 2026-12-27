@@ -10,11 +10,19 @@ function getConfig() {
   const cfg = vscode.workspace.getConfiguration("testora");
   return {
     apiUrl: (cfg.get<string>("apiUrl") || "http://127.0.0.1:8000").replace(/\/$/, ""),
+    webUrl: (cfg.get<string>("webUrl") || "http://127.0.0.1:3000").replace(/\/$/, ""),
     projectId: cfg.get<number>("projectId") || 0,
     backendPath: cfg.get<string>("backendPath") || "",
     pythonPath: cfg.get<string>("pythonPath") || (process.platform === "win32" ? "py" : "python3"),
     autoStartBackend: cfg.get<boolean>("autoStartBackend") || false,
   };
+}
+
+async function openWebLogin(): Promise<void> {
+  const { webUrl } = getConfig();
+  const scheme = encodeURIComponent(vscode.env.uriScheme || "vscode");
+  const target = vscode.Uri.parse(`${webUrl}/auth/login?client=extension&scheme=${scheme}`);
+  await vscode.env.openExternal(target);
 }
 
 function getLocalApiEndpoint(apiUrl: string): { hostname: string; port: number } {
@@ -89,21 +97,91 @@ async function api(path: string, init?: { method?: string; body?: any }) {
   let data: any = text;
   try { data = JSON.parse(text); } catch { /* keep text */ }
   if (!res.ok) {
-    const error = new Error(typeof data === "string" ? data : JSON.stringify(data)) as Error & { status: number };
+    const detail = typeof data === "string" ? data : (typeof data?.detail === "string" ? data.detail : JSON.stringify(data));
+    const error = new Error(detail) as Error & { status: number };
     error.status = res.status;
     throw error;
   }
   return data;
 }
 
-async function resolveProjectId(): Promise<number> {
-  const { projectId } = getConfig();
-  if (projectId) return projectId;
-  // Autonomous discovery: link to the first available project without prompting.
+async function handleCommandError(e: any): Promise<void> {
+  if (e?.status === 401) {
+    await extensionContext?.secrets.delete("testora.authToken");
+    await openWebLogin();
+    const choice = await vscode.window.showInformationMessage(
+      "TESTORA : connexion requise. Ouverture de la page web de connexion…",
+      "Se connecter via le Web"
+    );
+    if (choice === "Se connecter via le Web") {
+      await openWebLogin();
+    }
+    return;
+  }
+  vscode.window.showErrorMessage(`TESTORA : ${e?.message || e}`);
+}
+
+type ActiveProject = { id: number; name: string; source_path?: string };
+
+function normalizeProjectPath(p: string): string {
+  if (!p) return "";
+  try {
+    const resolved = path.resolve(p).replace(/[\\/]+$/, "");
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  } catch {
+    return p.trim().replace(/[\\/]+$/, "").toLowerCase();
+  }
+}
+
+async function resolveActiveProject(): Promise<ActiveProject> {
+  const token = await extensionContext?.secrets.get("testora.authToken");
+  if (!token) {
+    const error = new Error("Authentification requise.") as Error & { status: number };
+    error.status = 401;
+    throw error;
+  }
+
   const projects = await api("/projects");
-  const list = Array.isArray(projects) ? projects : [];
-  if (list.length) return Number(list[0].id);
-  throw new Error("Aucun projet TESTORA disponible. Créez un projet depuis l'interface Web.");
+  const list: ActiveProject[] = Array.isArray(projects) ? projects : [];
+
+  const cfg = vscode.workspace.getConfiguration("testora");
+  const inspected = cfg.inspect<number>("projectId");
+  const explicitWorkspaceProjectId = inspected?.workspaceFolderValue ?? inspected?.workspaceValue;
+  if (explicitWorkspaceProjectId) {
+    const found = list.find((p) => Number(p.id) === Number(explicitWorkspaceProjectId));
+    if (found) return found;
+  }
+
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  if (folder) {
+    const folderPath = folder.uri.fsPath;
+    const normFolder = normalizeProjectPath(folderPath);
+    const existing = list.find((p) => p.source_path && normalizeProjectPath(p.source_path) === normFolder);
+    if (existing) return existing;
+
+    // Auto-create and link the currently open VS Code folder without requiring a web upload.
+    const created = await api("/projects", {
+      method: "POST",
+      body: {
+        name: (folder.name || path.basename(folderPath) || "Projet VS Code").slice(0, 80),
+        description: "Projet lié automatiquement depuis VS Code",
+        source_path: folderPath,
+      },
+    });
+    return {
+      id: Number(created.id),
+      name: String(created.name || folder.name),
+      source_path: String(created.source_path || folderPath),
+    };
+  }
+
+  if (list.length) return list[0];
+  throw new Error("Ouvrez un dossier de projet dans VS Code pour lancer les tests directement.");
+}
+
+async function resolveProjectId(): Promise<number> {
+  const project = await resolveActiveProject();
+  return Number(project.id);
 }
 
 function severityToVs(s: string): vscode.DiagnosticSeverity {
@@ -232,6 +310,26 @@ export function activate(context: vscode.ExtensionContext) {
 
   function post(msg: any) { panel?.webview.postMessage(msg); }
 
+  async function syncActiveProjectBanner(): Promise<void> {
+    if (!panel) return;
+    const token = await context.secrets.get("testora.authToken");
+    if (!token) {
+      post({ type: "projectState", name: "" });
+      return;
+    }
+    try {
+      const project = await resolveActiveProject();
+      post({ type: "projectState", name: project.name });
+    } catch {
+      const folder = vscode.workspace.workspaceFolders?.[0];
+      post({ type: "projectState", name: folder?.name || "" });
+    }
+  }
+
+  context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(() => {
+    void syncActiveProjectBanner();
+  }));
+
   context.subscriptions.push(vscode.window.registerUriHandler({
     async handleUri(uri) {
       if (uri.path !== "/auth-callback") return;
@@ -246,32 +344,50 @@ export function activate(context: vscode.ExtensionContext) {
           body: { code, client: "extension" },
         });
         await context.secrets.store("testora.authToken", result.access_token);
+        await openPanel(false);
         post({ type: "authState", user: result.user });
+        await syncActiveProjectBanner();
         vscode.window.showInformationMessage(`TESTORA: connecté en tant que ${result.user.email}.`);
       } catch (error: any) {
-        vscode.window.showErrorMessage(`TESTORA: connexion Google impossible. ${error.message || error}`);
+        vscode.window.showErrorMessage(`TESTORA: connexion impossible. ${error.message || error}`);
       }
     },
   }));
 
-  async function openPanel() {
-    if (panel) { panel.reveal(); return; }
-    panel = vscode.window.createWebviewPanel("testora", "TESTORA Assistant", vscode.ViewColumn.Beside, { enableScripts: true, retainContextWhenHidden: true });
+  async function openPanel(autoRedirect = true) {
+    if (panel) {
+      panel.reveal();
+      const token = await context.secrets.get("testora.authToken");
+      if (!token && autoRedirect) {
+        await openWebLogin();
+      }
+      return;
+    }
+    panel = vscode.window.createWebviewPanel("testora", "TESTORA", vscode.ViewColumn.Beside, { enableScripts: true, retainContextWhenHidden: true });
     panel.onDidDispose(() => { panel = undefined; });
-    panel.webview.html = getWebviewHtml(getConfig());
-    async function syncAuthState() {
+    panel.webview.html = getWebviewHtml();
+    async function syncAuthState(shouldRedirect: boolean) {
       const token = await context.secrets.get("testora.authToken");
       if (!token) {
         post({ type: "authState", user: null });
+        if (shouldRedirect) {
+          post({ type: "authMessage", text: "Ouverture de la page web de connexion…" });
+          await openWebLogin();
+        }
         return;
       }
       try {
         const user = await api("/auth/me");
         post({ type: "authState", user });
+        await syncActiveProjectBanner();
       } catch (error: any) {
         if (error.status === 401) {
           await context.secrets.delete("testora.authToken");
           post({ type: "authState", user: null });
+          if (shouldRedirect) {
+            post({ type: "authMessage", text: "Session expirée. Ouverture de la page web de connexion…" });
+            await openWebLogin();
+          }
         } else {
           post({ type: "authState", user: null });
           post({ type: "authError", text: `Impossible de vérifier la session : ${error.message || error}` });
@@ -281,32 +397,10 @@ export function activate(context: vscode.ExtensionContext) {
     panel.webview.onDidReceiveMessage(async (msg) => {
       try {
         if (msg.type === "ready") {
-          await syncAuthState();
-        } else if (msg.type === "login") {
-          const result = await api("/auth/login", {
-            method: "POST",
-            body: { email: msg.email, password: msg.password },
-          });
-          await context.secrets.store("testora.authToken", result.access_token);
-          post({ type: "authState", user: result.user });
-        } else if (msg.type === "register") {
-          const result = await api("/auth/register", {
-            method: "POST",
-            body: {
-              email: msg.email,
-              password: msg.password,
-              password_confirmation: msg.password_confirmation,
-            },
-          });
-          if (result.access_token) {
-            await context.secrets.store("testora.authToken", result.access_token);
-            post({ type: "authState", user: result.user });
-          } else {
-            post({ type: "authMessage", text: result.message });
-          }
-        } else if (msg.type === "googleLogin") {
-          const { apiUrl } = getConfig();
-          await vscode.env.openExternal(vscode.Uri.parse(`${apiUrl}/auth/google/start?client=extension`));
+          await syncAuthState(autoRedirect);
+        } else if (msg.type === "webLogin") {
+          post({ type: "authMessage", text: "Ouverture de la page web de connexion…" });
+          await openWebLogin();
         } else if (msg.type === "logout") {
           let logoutError: string | undefined;
           try {
@@ -320,35 +414,32 @@ export function activate(context: vscode.ExtensionContext) {
             post({ type: "authError", text: `Session locale supprimée, mais la déconnexion serveur a échoué : ${logoutError}` });
           }
         } else if (msg.type === "chat") {
-          const projectId = await resolveProjectId();
-          const r = await api("/chat", { method: "POST", body: { project_id: projectId, message: msg.text, context: {} } });
-          if (Array.isArray(r.agent_trace) && r.agent_trace.length) {
-            output.appendLine("=== Journal de l'agent ===");
-            for (const step of r.agent_trace) {
-              output.appendLine(`${step.step}. [${step.tool}] ${step.observation || step.thought || ""}`);
+          post({ type: "busy", value: true });
+          try {
+            const project = await resolveActiveProject();
+            post({ type: "projectState", name: project.name });
+            const r = await api("/chat", { method: "POST", body: { project_id: project.id, message: msg.text, context: {} } });
+            if (Array.isArray(r.agent_trace) && r.agent_trace.length) {
+              output.appendLine("=== Journal de l'agent ===");
+              for (const step of r.agent_trace) {
+                output.appendLine(`${step.step}. [${step.tool}] ${step.observation || step.thought || ""}`);
+              }
             }
+            post({ type: "chatReply", text: r.answer });
+          } finally {
+            post({ type: "busy", value: false });
           }
-          post({ type: "chatReply", text: r.answer });
-        } else if (msg.type === "analyzeFile") {
-          await vscode.commands.executeCommand("testora.analyzeFile");
-        } else if (msg.type === "analyzeProject") {
-          await vscode.commands.executeCommand("testora.analyzeProject");
-        } else if (msg.type === "generateTests") {
-          await vscode.commands.executeCommand("testora.generateTests");
-        } else if (msg.type === "runTests") {
-          await vscode.commands.executeCommand("testora.runTests");
-        } else if (msg.type === "memory") {
-          await vscode.commands.executeCommand("testora.showMemory");
-        } else if (msg.type === "report") {
-          await vscode.commands.executeCommand("testora.report");
-        } else if (msg.type === "auto") {
-          await vscode.commands.executeCommand("testora.autonomous");
-        } else if (msg.type === "sync") {
-          await vscode.commands.executeCommand("testora.sync");
         }
       } catch (e: any) {
-        const errText = `Erreur: ${e.message || e}`;
-        if (["login", "register", "googleLogin", "logout", "ready"].includes(msg.type)) {
+        if (e?.status === 401 && msg.type !== "logout") {
+          await context.secrets.delete("testora.authToken");
+          post({ type: "authState", user: null });
+          post({ type: "authMessage", text: "Session expirée. Ouverture de la page web de connexion…" });
+          await openWebLogin();
+          return;
+        }
+        const errText = `Erreur : ${e.message || e}`;
+        if (["webLogin", "logout", "ready"].includes(msg.type)) {
           post({ type: "authError", text: errText });
         } else {
           post({ type: "chatReply", text: errText });
@@ -357,7 +448,7 @@ export function activate(context: vscode.ExtensionContext) {
     });
   }
 
-  context.subscriptions.push(vscode.commands.registerCommand("testora.openPanel", openPanel));
+  context.subscriptions.push(vscode.commands.registerCommand("testora.openPanel", () => openPanel(true)));
 
   context.subscriptions.push(vscode.commands.registerCommand("testora.analyzeFile", async () => {
     try {
@@ -380,7 +471,7 @@ export function activate(context: vscode.ExtensionContext) {
       output.show(true);
       vscode.window.showInformationMessage(`TESTORA: ${issues.length} diagnostic(s) sur le fichier.`);
       post({ type: "info", text: `Analyse fichier: ${issues.length} diagnostic(s).` });
-    } catch (e: any) { vscode.window.showErrorMessage(`TESTORA: ${e.message || e}`); }
+    } catch (e: any) { await handleCommandError(e); }
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand("testora.analyzeProject", async () => {
@@ -401,7 +492,7 @@ export function activate(context: vscode.ExtensionContext) {
       output.show(true);
       vscode.window.showInformationMessage(`TESTORA: analyse projet terminée (${res.summary?.python_files_count ?? 0} fichiers Python).`);
       post({ type: "info", text: `Analyse projet terminée: ${JSON.stringify(res.summary || {})}` });
-    } catch (e: any) { vscode.window.showErrorMessage(`TESTORA: ${e.message || e}`); }
+    } catch (e: any) { await handleCommandError(e); }
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand("testora.generateTests", async () => {
@@ -414,7 +505,7 @@ export function activate(context: vscode.ExtensionContext) {
       const summaryMsg = `${res.generated_count} scénario(s) généré(s) (${execCount} exigence(s) avec tests exécutables).`;
       vscode.window.showInformationMessage(`TESTORA: ${summaryMsg}`);
       post({ type: "info", text: summaryMsg + (res.script_path ? ` Script: ${res.script_path}` : "") });
-    } catch (e: any) { vscode.window.showErrorMessage(`TESTORA: ${e.message || e}`); }
+    } catch (e: any) { await handleCommandError(e); }
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand("testora.runTests", async () => {
@@ -432,7 +523,7 @@ export function activate(context: vscode.ExtensionContext) {
         : "";
       vscode.window.showInformationMessage(`TESTORA: exécution terminée (${status})${cov}`);
       post({ type: "info", text: `Exécution: ${status}${cov}. ${JSON.stringify(res.run?.summary || {})}` });
-    } catch (e: any) { vscode.window.showErrorMessage(`TESTORA: ${e.message || e}`); }
+    } catch (e: any) { await handleCommandError(e); }
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand("testora.diagnose", async () => {
@@ -450,7 +541,7 @@ export function activate(context: vscode.ExtensionContext) {
       if (!res.length) output.appendLine("Aucune anomalie.");
       output.show(true);
       post({ type: "info", text: `Diagnostics: ${res.length} anomalie(s).` });
-    } catch (e: any) { vscode.window.showErrorMessage(`TESTORA: ${e.message || e}`); }
+    } catch (e: any) { await handleCommandError(e); }
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand("testora.showMemory", async () => {
@@ -468,7 +559,7 @@ export function activate(context: vscode.ExtensionContext) {
       if (!res.length) output.appendLine("Mémoire vide pour ce projet.");
       output.show(true);
       post({ type: "info", text: `Mémoire: ${res.length} entrée(s).` });
-    } catch (e: any) { vscode.window.showErrorMessage(`TESTORA: ${e.message || e}`); }
+    } catch (e: any) { await handleCommandError(e); }
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand("testora.report", async () => {
@@ -481,7 +572,7 @@ export function activate(context: vscode.ExtensionContext) {
       output.show(true);
       vscode.window.showInformationMessage("TESTORA: rapport généré.");
       post({ type: "info", text: "Rapport qualité généré." });
-    } catch (e: any) { vscode.window.showErrorMessage(`TESTORA: ${e.message || e}`); }
+    } catch (e: any) { await handleCommandError(e); }
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand("testora.autonomous", async () => {
@@ -496,7 +587,7 @@ export function activate(context: vscode.ExtensionContext) {
       output.appendLine(res.answer || JSON.stringify(res));
       vscode.window.showInformationMessage("TESTORA: cycle autonome terminé.");
       post({ type: "info", text: res.answer || "Cycle autonome terminé." });
-    } catch (e: any) { vscode.window.showErrorMessage(`TESTORA: ${e.message || e}`); }
+    } catch (e: any) { await handleCommandError(e); }
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand("testora.sync", async () => {
@@ -507,171 +598,250 @@ export function activate(context: vscode.ExtensionContext) {
       output.show(true);
       vscode.window.showInformationMessage(`TESTORA: synchronisé avec projet #${projectId} (${res.project?.name || ''}).`);
       post({ type: "info", text: `Synchronisé: ${res.project?.name || projectId} - exigences ${res.counts?.requirements||0}, tests ${res.counts?.tests||0}.` });
-    } catch (e: any) { vscode.window.showErrorMessage(`TESTORA: ${e.message || e}`); }
+    } catch (e: any) { await handleCommandError(e); }
   }));
 }
 
 export function deactivate() {}
 
-function getWebviewHtml(cfg: { apiUrl: string; projectId: number }) {
-  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+function getWebviewHtml() {
   return `<!doctype html>
 <html lang="fr">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <style>
-  body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background); padding: 12px; }
-  h2 { margin: 0 0 4px; } .muted { opacity: .8; font-size: 12px; margin-bottom: 12px; }
-  .row { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
-  button { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border:0; padding:6px 10px; cursor:pointer; }
-  button:hover { background: var(--vscode-button-hoverBackground); }
-  #log { border:1px solid var(--vscode-panel-border); padding:8px; height: 260px; overflow:auto; background: var(--vscode-editor-background); margin-bottom:10px; }
-  .msg { margin-bottom:8px; } .meta { font-size:11px; opacity:.75; }
-  input { flex:1; padding:8px; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border:1px solid var(--vscode-input-border); }
-  .status { font-size: 12px; margin-bottom: 10px; padding: 8px; border: 1px solid var(--vscode-panel-border); }
-  .password-wrap { position:relative; display:flex; margin:10px 0; }
-  .password-wrap input { width:100%; padding-right:38px; }
-  .eye-toggle { position:absolute; right:3px; top:50%; transform:translateY(-50%); display:grid; place-items:center; padding:6px; border:0; background:transparent; color:var(--vscode-input-foreground); cursor:pointer; }
-  .eye-toggle svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
-  .eye-toggle .slash { display:none; }
-  .eye-toggle.shown .slash { display:block; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; padding: 0; }
+  body {
+    font-family: var(--vscode-font-family, "Segoe UI", sans-serif);
+    color: #F3F6F4;
+    background: #0C0F0E;
+    display: flex;
+    flex-direction: column;
+    padding: 16px;
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #222B26;
+    margin-bottom: 14px;
+  }
+  .brand { font-size: 16px; font-weight: 800; letter-spacing: 0.04em; color: #FFFFFF; }
+  .brand span { color: #43E096; }
+  .user-row { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: #8D9B93; }
+  .link-btn {
+    background: transparent;
+    border: 1px solid #2A352F;
+    color: #C5CEC9;
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .link-btn:hover { border-color: #43E096; color: #FFFFFF; }
+  .auth-box {
+    margin: auto;
+    max-width: 360px;
+    width: 100%;
+    background: #151A17;
+    border: 1px solid #27312C;
+    border-radius: 14px;
+    padding: 26px 22px;
+    text-align: center;
+  }
+  .auth-box h2 { margin: 0 0 8px; font-size: 18px; color: #FFFFFF; }
+  .auth-box p { margin: 0 0 18px; font-size: 13px; line-height: 1.5; color: #9BA8A1; }
+  .primary-btn {
+    background: #43E096;
+    color: #0A1B13;
+    border: 0;
+    border-radius: 8px;
+    padding: 10px 18px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .primary-btn:hover { background: #68EBB0; }
+  .primary-btn:disabled { opacity: 0.55; cursor: wait; }
+  .auth-status { margin-top: 12px; font-size: 12px; color: #68EBB0; }
+  .auth-err { margin-top: 12px; font-size: 12px; color: #F17171; }
+  #main {
+    display: none;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  #log {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 4px 2px 12px;
+  }
+  .empty {
+    margin: auto;
+    text-align: center;
+    color: #808D86;
+    font-size: 13px;
+    line-height: 1.5;
+    max-width: 320px;
+  }
+  .msg {
+    max-width: 90%;
+    padding: 10px 13px;
+    border-radius: 10px;
+    font-size: 13px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .msg.user {
+    align-self: flex-end;
+    background: #142C21;
+    border: 1px solid #295942;
+    color: #F3F6F4;
+  }
+  .msg.agent {
+    align-self: flex-start;
+    background: #151A17;
+    border: 1px solid #27312C;
+    color: #E2E8E5;
+  }
+  .msg.meta-line {
+    align-self: flex-start;
+    background: transparent;
+    border: 0;
+    padding: 2px 4px;
+    font-size: 12px;
+    color: #68EBB0;
+  }
+  .composer {
+    display: flex;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid #222B26;
+  }
+  #inp {
+    flex: 1;
+    background: #151A17;
+    color: #F3F6F4;
+    border: 1px solid #2A352F;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13px;
+    outline: none;
+  }
+  #inp:focus { border-color: #43E096; }
 </style>
 </head>
 <body>
-  <h2>TESTORA</h2>
-  <div class="muted">Codez avec confiance. Testez avec intelligence.</div>
-  <div id="auth" class="status" style="display:none">
-    <strong>Connectez-vous à TESTORA</strong>
-    <p><input id="authEmail" type="email" placeholder="Adresse e-mail" autocomplete="email" /></p>
-    <div class="password-wrap">
-      <input id="authPassword" type="password" placeholder="Mot de passe" autocomplete="current-password" minlength="12" />
-      <button id="toggleAuthPassword" class="eye-toggle" type="button" aria-label="Afficher le mot de passe" title="Afficher le mot de passe">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="m3 3 18 18"/></svg>
-      </button>
+  <div class="header">
+    <div class="brand">TEST<span>ORA</span><span id="projName" style="font-size:12px;font-weight:500;color:#8D9B93;margin-left:8px"></span></div>
+    <div id="userRow" class="user-row" style="display:none">
+      <span id="userEmail"></span>
+      <button id="logout" class="link-btn" type="button">Déconnexion</button>
     </div>
-    <div id="authConfirmRow" class="password-wrap" style="display:none">
-      <input id="authPasswordConfirm" type="password" placeholder="Confirmer le mot de passe" autocomplete="new-password" minlength="12" />
-      <button id="toggleAuthPasswordConfirm" class="eye-toggle" type="button" aria-label="Afficher la confirmation" title="Afficher la confirmation">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="m3 3 18 18"/></svg>
-      </button>
+  </div>
+
+  <div id="auth" class="auth-box">
+    <h2>Connexion requise</h2>
+    <p>Authentifiez-vous sur la page web TESTORA. Une fois connecté, vous serez redirigé automatiquement ici.</p>
+    <button id="webLogin" class="primary-btn" type="button">Se connecter via le Web</button>
+    <div id="authMsg" class="auth-status"></div>
+    <div id="authErr" class="auth-err"></div>
+  </div>
+
+  <div id="main">
+    <div id="log">
+      <div id="empty" class="empty">Décrivez directement ce que vous souhaitez faire.</div>
     </div>
-    <div class="row">
-      <button id="login">Se connecter</button>
-      <button id="register">Créer un compte</button>
-      <button id="google">Continuer avec Google</button>
-      <button id="switchLogin" style="display:none">Retour à la connexion</button>
+    <div class="composer">
+      <input id="inp" placeholder="Demandez à TESTORA…" />
+      <button id="send" class="primary-btn" type="button">Envoyer</button>
     </div>
-    <div id="authMsg" class="muted"></div>
   </div>
-  <div id="main" style="display:none">
-  <div class="status">API: ${esc(cfg.apiUrl)} | Projet ID: ${cfg.projectId || "(non configuré)"}<br/><span class="muted">Configurer dans Settings: testora.apiUrl / testora.projectId</span></div>
-  <div class="row">
-    <button id="auto">Cycle autonome</button>
-    <button id="anFile">Analyser fichier</button>
-    <button id="anProj">Analyser projet</button>
-    <button id="gen">Générer tests</button>
-    <button id="run">Exécuter tests</button>
-    <button id="mem">Mémoire</button>
-    <button id="rep">Rapport</button>
-    <button id="sync">Synchroniser</button>
-  </div>
-  <div id="log"></div>
-  <div class="row">
-    <input id="inp" placeholder="Demandez à TESTORA (ex: analyse mon module, pourquoi ce test échoue ?)" />
-    <button id="send">Envoyer</button>
-  </div>
-  <button id="logout">Déconnexion</button>
-  </div>
+
   <script>
     const vscode = acquireVsCodeApi();
-    const log = document.getElementById('log');
-    const inp = document.getElementById('inp');
-    const auth = document.getElementById('auth');
-    const main = document.getElementById('main');
-    const authMsg = document.getElementById('authMsg');
-    const authEmail = document.getElementById('authEmail');
-    const authPassword = document.getElementById('authPassword');
-    const authPasswordConfirm = document.getElementById('authPasswordConfirm');
-    const authConfirmRow = document.getElementById('authConfirmRow');
-    const loginButton = document.getElementById('login');
-    const registerButton = document.getElementById('register');
-    const googleButton = document.getElementById('google');
-    const switchLoginButton = document.getElementById('switchLogin');
-    let registerMode = false;
-    function add(role, text) {
-      const d = document.createElement('div'); d.className='msg';
-      d.innerHTML = '<div class="meta">'+role+'</div><div></div>';
-      d.querySelectorAll('div')[1].textContent = text;
-      log.appendChild(d); log.scrollTop = log.scrollHeight;
+    const auth = document.getElementById("auth");
+    const main = document.getElementById("main");
+    const userRow = document.getElementById("userRow");
+    const userEmail = document.getElementById("userEmail");
+    const projName = document.getElementById("projName");
+    const authMsg = document.getElementById("authMsg");
+    const authErr = document.getElementById("authErr");
+    const log = document.getElementById("log");
+    const empty = document.getElementById("empty");
+    const inp = document.getElementById("inp");
+    const sendBtn = document.getElementById("send");
+    let typingEl = null;
+
+    function addMsg(kind, text) {
+      if (empty) empty.style.display = "none";
+      const d = document.createElement("div");
+      d.className = "msg " + kind;
+      d.textContent = text;
+      log.appendChild(d);
+      log.scrollTop = log.scrollHeight;
+      return d;
     }
-    function setAuth(user) {
-      auth.style.display = user ? 'none' : 'block';
-      main.style.display = user ? 'block' : 'none';
-      if (!user) setRegisterMode(false);
-      if (user) add('TESTORA', 'Connecté en tant que ' + user.email);
-    }
-    function setRegisterMode(value) {
-      registerMode = value;
-      authConfirmRow.style.display = value ? 'block' : 'none';
-      loginButton.style.display = value ? 'none' : '';
-      googleButton.style.display = value ? 'none' : '';
-      switchLoginButton.style.display = value ? '' : 'none';
-      registerButton.textContent = value ? "S'inscrire" : "Créer un compte";
-      authPassword.autocomplete = value ? 'new-password' : 'current-password';
-      authMsg.textContent = '';
-    }
-    function attachPasswordToggle(input, button, label) {
-      button.onclick = () => {
-        const visible = input.type === 'password';
-        input.type = visible ? 'text' : 'password';
-        button.classList.toggle('shown', visible);
-        button.setAttribute('aria-label', (visible ? 'Masquer ' : 'Afficher ') + label);
-        button.title = (visible ? 'Masquer ' : 'Afficher ') + label;
-      };
-    }
-    function credentials(type) {
-      authMsg.textContent = '';
-      vscode.postMessage({
-        type,
-        email: authEmail.value.trim(),
-        password: authPassword.value,
-        password_confirmation: authPasswordConfirm.value
-      });
-    }
-    loginButton.onclick = ()=>credentials('login');
-    registerButton.onclick = () => {
-      if (!registerMode) { setRegisterMode(true); return; }
-      if (authPassword.value !== authPasswordConfirm.value) {
-        authMsg.textContent = 'Les mots de passe ne correspondent pas.';
-        return;
+
+    function setBusy(isBusy) {
+      sendBtn.disabled = isBusy;
+      inp.disabled = isBusy;
+      if (isBusy) {
+        if (!typingEl) typingEl = addMsg("meta-line", "Exécution en cours…");
+      } else if (typingEl) {
+        typingEl.remove();
+        typingEl = null;
       }
-      credentials('register');
+    }
+
+    function setAuth(user) {
+      auth.style.display = user ? "none" : "block";
+      main.style.display = user ? "flex" : "none";
+      userRow.style.display = user ? "flex" : "none";
+      userEmail.textContent = user ? user.email : "";
+      authErr.textContent = "";
+      if (user) {
+        authMsg.textContent = "";
+        inp.focus();
+      }
+    }
+
+    document.getElementById("webLogin").onclick = () => {
+      authErr.textContent = "";
+      vscode.postMessage({ type: "webLogin" });
     };
-    switchLoginButton.onclick = ()=>setRegisterMode(false);
-    googleButton.onclick = ()=>vscode.postMessage({type:'googleLogin'});
-    attachPasswordToggle(authPassword, document.getElementById('toggleAuthPassword'), 'le mot de passe');
-    attachPasswordToggle(authPasswordConfirm, document.getElementById('toggleAuthPasswordConfirm'), 'la confirmation');
-    document.getElementById('logout').onclick = ()=>vscode.postMessage({type:'logout'});
-    add('TESTORA', 'Prêt en mode autonome : j\'enchaîne analyse, génération/exécution de tests, diagnostic et rapport sans validation intermédiaire.');
-    document.getElementById('auto').onclick = ()=>vscode.postMessage({type:'auto'});
-    document.getElementById('send').onclick = () => { const t = inp.value.trim(); if(!t) return; add('Vous', t); inp.value=''; vscode.postMessage({type:'chat', text:t}); };
-    inp.addEventListener('keydown', e=>{ if(e.key==='Enter') document.getElementById('send').click(); });
-    document.getElementById('anFile').onclick = ()=>vscode.postMessage({type:'analyzeFile'});
-    document.getElementById('anProj').onclick = ()=>vscode.postMessage({type:'analyzeProject'});
-    document.getElementById('gen').onclick = ()=>vscode.postMessage({type:'generateTests'});
-    document.getElementById('run').onclick = ()=>vscode.postMessage({type:'runTests'});
-    document.getElementById('mem').onclick = ()=>vscode.postMessage({type:'memory'});
-    document.getElementById('rep').onclick = ()=>vscode.postMessage({type:'report'});
-    document.getElementById('sync').onclick = ()=>vscode.postMessage({type:'sync'});
-    window.addEventListener('message', ev => {
+    document.getElementById("logout").onclick = () => vscode.postMessage({ type: "logout" });
+
+    function sendMessage() {
+      const text = inp.value.trim();
+      if (!text || sendBtn.disabled) return;
+      addMsg("user", text);
+      inp.value = "";
+      vscode.postMessage({ type: "chat", text });
+    }
+    sendBtn.onclick = sendMessage;
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") sendMessage(); });
+
+    window.addEventListener("message", (ev) => {
       const m = ev.data;
-      if (m.type === 'authState') setAuth(m.user);
-      if (m.type === 'authMessage' || m.type === 'authError') authMsg.textContent = m.text;
-      if (m.type === 'chatReply') add('TESTORA', m.text);
-      if (m.type === 'info') add('TESTORA', m.text);
+      if (m.type === "authState") setAuth(m.user);
+      if (m.type === "projectState") {
+        projName.textContent = m.name ? "· " + m.name : "";
+      }
+      if (m.type === "authMessage") { authMsg.textContent = m.text || ""; authErr.textContent = ""; }
+      if (m.type === "authError") { authErr.textContent = m.text || ""; authMsg.textContent = ""; }
+      if (m.type === "busy") setBusy(Boolean(m.value));
+      if (m.type === "chatReply") addMsg("agent", m.text || "");
+      if (m.type === "info") addMsg("agent", m.text || "");
     });
-    vscode.postMessage({type:'ready'});
+    vscode.postMessage({ type: "ready" });
   </script>
 </body>
 </html>`;

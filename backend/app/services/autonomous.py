@@ -233,7 +233,11 @@ async def run_agent_loop(
     return actions, trace, None
 
 
-FULL_CYCLE_WORDS = ("autonom", "cycle complet", "tout le cycle", "bout en bout", "pipeline complet", "tout en autonomie")
+FULL_CYCLE_WORDS = (
+    "autonom", "cycle complet", "tout le cycle", "bout en bout", "pipeline complet",
+    "tout en autonomie", "cycle de test", "cycle de tests", "cycle test",
+    "lance le cycle", "fais le cycle", "execute le cycle", "exécute le cycle",
+)
 
 
 def _wants(message: str, *words: str) -> bool:
